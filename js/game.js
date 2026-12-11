@@ -412,7 +412,7 @@
     if (plan.version !== this.opsVersion) { this._impactPlan = null; return; }
     const cityVersion = this.city.version, roadVersion = this.city.roadVersion, year = m.year, fare = CM.Model.fareKey(m.fare);
     this.impactReport = { status: 'calculating', at: [this.clock.y, this.clock.m] };
-    const beforeC = M.compile(plan.before, this.city);
+    const beforeC = plan.baseSnap?.net?.C || (plan.before && plan.before.routes ? plan.before : M.compile(plan.before, this.city));
     m.predict(this.compiled, plan.lines, res => {
       if (this._impactPlan !== plan || m.retired) return;
       if (this.netVersion !== plan.version || this.city.version !== cityVersion || this.city.roadVersion !== roadVersion || m.year !== year || CM.Model.fareKey(m.fare) !== fare) {
@@ -423,7 +423,7 @@
       this.impactReport = { status: 'done', at: [this.clock.y, this.clock.m], stable: !!res.stable,
         base: res.base, draft: res.draft, roads: res.roads || [], roadsWorse: res.roadsWorse || [], lines: res.lines || [], stations: res.stations || [], lineLF: res.lineLF || [], hot: res.hot || [], induced: res.induced || null, cost: plan.cost || 0, summary: plan.summary || "", ops: CM.Impact ? CM.Impact.opsInputs(this, beforeC, this.compiled) : null };
       this.touch(); this.emit('trafficImpact');
-    }, beforeC);
+    }, beforeC, plan.baseSnap);
   };
   Game.prototype.update = function (dt) {
     if (this.settlementError) return;
@@ -996,6 +996,7 @@
     const can = this.canConfirm();
     if (!can.ok) return can;
     const ev = this.draftEval(), d = this.draft, beforeNet = M.clone(this.net), opsBefore = M.opsKey(this.compiled);
+    const baseSnap = this.model && this.model.snapshotForImpact ? this.model.snapshotForImpact() : null;
     // 扣费（按类别记入当月收支）
     // 建设费用先从建设专项资金（债券募集）支付，不足部分用一般资金
     this.econ.spendBuild(ev.byKind, '地铁建设（' + ev.changes.add.length + ' 项新建、' + ev.changes.mod.length + ' 项修改）', { y: this.clock.y, m: this.clock.m, d: this.clock.d }, false, can.accounts);
@@ -1048,7 +1049,7 @@
       this.opsVersion++;
       this.model.setNetwork(this.compiled);
       if (!opsSame) {
-        this._impactPlan = { before: beforeNet, version: this.opsVersion, lines: Array.from(ev.affectedLines), cost: ev.total || 0, summary: summary };
+        this._impactPlan = { before: beforeNet, baseSnap: baseSnap, version: this.opsVersion, lines: Array.from(ev.affectedLines), cost: ev.total || 0, summary: summary };
         this.impactReport = { status: 'waiting', at: [this.clock.y, this.clock.m] };
       }
     }

@@ -341,6 +341,7 @@
     const span = A0.name + '—' + (P.a === P.b ? A0.name + '（整圈）' : Z0.name);
     g.econ.spendBuild({ construction: P.total }, '既有铁路接管与现代化改造：' + R.name + ' ' + span, { y: g.clock.y, m: g.clock.m, d: g.clock.d });
     const before = g.compiled, netBefore = g.net;
+    const baseSnap = g.model && g.model.snapshotForImpact ? g.model.snapshotForImpact() : null;
     g.net = B.net; g.netVersion++; g.opsVersion = (g.opsVersion || 0) + 1; g.rev++;
     g.compiled = MM.compile(g.net, g.city);
     if (CM.Fleet && g.fleet) { CM.Fleet.applyAdd(g, P.fleetAdd); CM.Fleet.sync(g); g.fleet.ver++; }
@@ -348,7 +349,7 @@
     g.model.cancelPredict();
     g.model.setNetwork(g.compiled);
     const lines = B.lid ? [B.lid] : [];
-    g._impactPlan = { before: before, version: g.opsVersion, lines: lines, cost: P.total, summary: '接管 ' + R.short + ' ' + span };
+    g._impactPlan = { before: before, baseSnap: baseSnap, version: g.opsVersion, lines: lines, cost: P.total, summary: '接管 ' + R.short + ' ' + span };
     g.impactReport = { status: 'waiting', version: g.opsVersion, at: [g.clock.y, g.clock.m] };
     const L = B.lid && g.net.lines[B.lid];
     g.logEvent({ tag: '建设', title: '接管' + R.short + '：' + span, desc: U.fmtNum(P.km, 1) + ' km、' + P.stations.length + ' 座车站' + (P.nKeep ? '（沿用 ' + P.nKeep + ' 座已接管车站）' : '') + '，完成现代化改造后' + (P.join ? '并入' : '作为') + (L ? L.name : '新线路') + '投入运营，费用 ' + money(P.total) + '。' });
