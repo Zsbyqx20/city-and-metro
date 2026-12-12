@@ -16,6 +16,7 @@
       try { s = JSON.parse(localStorage.getItem('cm1.settings') || 'null'); t = (s && s.theme) || localStorage.getItem('cm1.theme') || 'auto'; } catch (e) {}
       if (t !== 'light' && t !== 'dark') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', t);
+      document.documentElement.setAttribute('data-glass', s && s.glassBlur === true ? 'on' : 'off');
       var z = s && Number(s.uiScale) > 0 && isFinite(Number(s.uiScale)) ? Number(s.uiScale) : 1;
       if (window.matchMedia && window.matchMedia('(max-width: 760px), (max-width: 1024px) and (max-height: 520px) and (pointer: coarse)').matches) z = Math.max(0.85, z * 0.9);
       document.documentElement.style.setProperty('--uiz', String(z));
@@ -29,6 +30,7 @@
   <div id="app"></div>
   <noscript>本游戏需要启用 JavaScript。</noscript>
   <script src="js/util.js"></script>
+  <script src="js/perf-log.js"></script>
   <script src="js/vendor/opencc/cn2t.js"></script>
   <script src="js/vendor/pinyin/pinyin-pro.js"></script>
   <script src="js/locales/en.js"></script>

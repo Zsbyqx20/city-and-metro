@@ -344,6 +344,7 @@
     const baseSnap = g.model && g.model.snapshotForImpact ? g.model.snapshotForImpact() : null;
     g.net = B.net; g.netVersion++; g.opsVersion = (g.opsVersion || 0) + 1; g.rev++;
     g.compiled = MM.compile(g.net, g.city);
+    g._compKey = g.netVersion + ':' + g.city.geoVer + ':' + g.city.terrainVer;
     if (CM.Fleet && g.fleet) { CM.Fleet.applyAdd(g, P.fleetAdd); CM.Fleet.sync(g); g.fleet.ver++; }
     if (CM.OpsAlerts) { try { CM.OpsAlerts.restructure(g, netBefore); } catch (e) { console.error(e); } }
     g.model.cancelPredict();

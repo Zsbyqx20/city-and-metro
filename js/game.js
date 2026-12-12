@@ -524,6 +524,8 @@
     return this.tasks.active.some(function (t) { return t.deadline && U.ymIndex(t.deadline[0], t.deadline[1]) <= ym; });
   };
   Game.prototype.monthGen = function* () {
+    const _tM0 = performance.now();
+    const _mp = { growMs: 0, graphsMs: 0, compileMs: 0, compileCached: false, refreshMs: 0, solveMs: 0, reviewMs: 0, tailMs: 0 };
     const y = this.clock.y, m = this.clock.m, city = this.city;
     let model = this.model;
     // 上月已封账。历史事件、提前布局和本月任务的收支都记入新月。
@@ -612,7 +614,9 @@
     // 城市发展
     const acc = model.net ? model.net.acc : null;
     const econF = this.macro && CM.Macro ? CM.Macro.applyFactors(this) : null;
+    const _tGrow = performance.now();
     const gr = city.growMonth({ year: yr, monthIndex: this.ym(), zoneAccess: model.zoneAccessNorm, cellWalk: acc ? acc.cellWalk : null, coverage: acc ? acc.coverage : 0, econ: econF, pull: this.metroPull() });
+    _mp.growMs = performance.now() - _tGrow;
     yield;
     // 交通刷新节奏（v2.6）：见 trafficDue。不刷新的月份沿用上次的出行结果（模型年份也不变，结果仍算有效），城市发展与经营照常按月结算
     this._graphsDirty = this._graphsDirty || gr.streetsChanged;
@@ -637,35 +641,47 @@
         due = false;
       } else if (urgent || (jump.deferred && ym - jump.lastRefresh >= gap)) due = true;
     }
+    let _majorTraffic = false, _skipFull = false, _reuseWe = false;
     if (due) {
       const previousRoad = model.road, previousCompiled = this.compiled;
       model.setYear(yr);
-      if (this._graphsDirty || roadsChanged) { if (roadsChanged) city.updateStreets(); yield* city.buildGraphsGen(); this._graphsDirty = false; yield; }
+      if (this._graphsDirty || roadsChanged) { const _tg = performance.now(); if (roadsChanged) city.updateStreets(); yield* city.buildGraphsGen(); this._graphsDirty = false; _mp.graphsMs = performance.now() - _tg; yield; }
       // 编译与模型刷新分多步执行；this.compiled 与模型网络在同一步内一起替换
       // 线网与线路几何没变时沿用上次的编译结果（只取决于线网和城市几何，与日期无关）：省去几十毫秒的同步编译，以及随之重建的三维轨道网格与线网缓存图（v2.6）
       const compKey = this.netVersion + ':' + city.geoVer + ':' + city.terrainVer;
-      const C = this._compKey === compKey && this.compiled ? this.compiled : M.compile(this.net, city);
+      const _tc = performance.now();
+      _mp.compileCached = this._compKey === compKey && !!this.compiled;
+      const C = _mp.compileCached ? this.compiled : M.compile(this.net, city);
+      _mp.compileMs = performance.now() - _tc;
       this._compKey = compKey;
       yield;
-      yield* model.refreshCityGen(C);
+      const _tr = performance.now();
+      yield* model.refreshCityGen(C, false, { forceAccess: bigChange });
+      _mp.refreshMs = performance.now() - _tr;
       this.compiled = C;
       // Small monthly growth uses one warm-start round; topology/facility changes get four.
-      const majorTrafficChange = bigChange || model.fn.key !== oldFacKey;
+      const majorTrafficChange = _majorTraffic = bigChange || model.fn.key !== oldFacKey;
       // 跳月 / 跳年时只算两轮，下一次刷新接着收敛（v2.6）；结束后实时求解继续补足
-      const reuseWeekend = jump && ready && !bigChange && !deadline && !last && !this.tasks.active.length &&
+      const reuseWeekend = _reuseWe = jump && ready && !bigChange && !deadline && !last && !this.tasks.active.length &&
         !activeContract && previousRoad === model.road && previousCompiled === C && model.fn.key === oldFacKey;
       if (jump) jump.weekendModel = reuseWeekend ? model : null;
-      yield* model.solveGen(reuseWeekend ? 1 : majorTrafficChange ? (this.jumping ? 2 : 4) : 1, reuseWeekend ? ['wd'] : undefined);
+      const skipFullSkim = _skipFull = !majorTrafficChange && !roadsChanged && ready;
+      const _ts = performance.now();
+      yield* model.solveGen(reuseWeekend ? 1 : majorTrafficChange ? (this.jumping ? 2 : 4) : 1, reuseWeekend ? ['wd'] : undefined, { skipFullSkim, routineMonth: skipFullSkim });
       yield* this.ensureSettlementTraffic();
+      _mp.solveMs = performance.now() - _ts;
       if (jump) { jump.lastRefresh = ym; jump.deferred = false; }
       model = this.model;
       this._demandRef = CM.Eras ? CM.Eras.demand(yr) : null;
     }
     if (CM.BgNet && model.bgDaily) CM.BgNet.noteBase(this);   // 背景交通线路的对比基准（v2.9）
+    const _tRev = performance.now();
     this.tasks.prepareTrafficReviews(this);
     if (model.hasReviewWork()) yield* model.solveReviewsGen();
+    _mp.reviewMs = performance.now() - _tRev;
     if (this.macro && CM.Macro) CM.Macro.sample(this);   // 本月的岗位与交通效率（年度 GDP 取全年平均）
     yield;
+    const _tTail = performance.now();
     // 经营与任务：最后按本月任务结果发放拨款
     // 满意度按周平均日（5 个工作日 + 2 个周末日）计算，通勤时间按工作日；升级过渡期内不因统计口径变化而下降
     this.econ.updateSatisfaction(model.daily, model, y, m, { protect: this.inTransition(this.ym()) });
@@ -684,6 +700,20 @@
     if (this.draft) {
       this.draft.evalVer = -1; this.draft.compVer = -1;
       this.invalidatePrediction('城市状态已更新（' + y + '年' + m + '月），请重新计算预测');
+    }
+    _mp.tailMs = performance.now() - _tTail;
+    if (CM.PerfLog) {
+      CM.PerfLog.record('month', {
+        y: y, m: m, map: this.mapId, jumping: this.jumping ? this.jumping.months : 0,
+        totalMs: Math.round(performance.now() - _tM0),
+        due: due, bigChange: bigChange, roadsChanged: roadsChanged, streetsChanged: !!gr.streetsChanged, newUrban: gr.newUrban || 0,
+        majorTraffic: _majorTraffic, skipFullSkim: _skipFull, reuseWeekend: _reuseWe,
+        N: model.net ? model.net.N : 0, R: model.net ? model.net.R : 0, Z: model.Z,
+        workers: { car: CM.CarPool?.list?.length || 0, od: CM.OdPool?.list?.length || 0, skim: CM.SkimPool?.list?.length || 0 },
+        phases: CM.PerfLog.roundObj(_mp),
+        refresh: due && model._lastRefreshPerf ? CM.PerfLog.roundObj(model._lastRefreshPerf) : null,
+        solve: due && model._lastSolvePerf ? CM.PerfLog.roundObj(model._lastSolvePerf) : null,
+      });
     }
     this.emit('month', { y: y, m: m });
     return true;
@@ -724,7 +754,7 @@
     const td = Math.min(this.clock.d, U.daysInMonth(ty, tm));
     const snap = this.snapshotMetrics();
     const total = Math.max(1, months * 30);
-    this.jumping = { months: months, target: [ty, tm, td], from: [this.clock.y, this.clock.m, this.clock.d], snap: snap,
+    this.jumping = { months: months, target: [ty, tm, td], from: [this.clock.y, this.clock.m, this.clock.d], snap: snap, startedAt: performance.now(),
       ledgerStart: this.econ.isFree() ? null : Object.assign({}, this.econ.cur), progress: 0, total: total, gen: this.jumpGen(ty, tm, td, total) };
     this.prevSpeed = this.speed;
     this.speed = 0;
@@ -819,6 +849,14 @@
           const money = finance ? CM.moneyAt(CM.MAPS[this.mapId], to[0], to[1]) : null;
           report = { from: j.from, to: to, before: j.snap, after: this.snapshotMetrics(), finance, money, failed: this.econ.failed };
         } catch (error) { console.error('推进报告生成失败', error); }
+        if (CM.PerfLog) {
+          CM.PerfLog.record('jump', {
+            map: this.mapId, months: j.months, from: j.from, to: to,
+            totalMs: Math.round(performance.now() - (j.startedAt || performance.now())),
+            N: this.model?.net?.N || 0, R: this.model?.net?.R || 0, Z: this.model?.Z || 0,
+            workers: { car: CM.CarPool?.list?.length || 0, od: CM.OdPool?.list?.length || 0, skim: CM.SkimPool?.list?.length || 0 },
+          });
+        }
         this.emit('jumpDone', report || { to, failed: this.econ.failed });
         return;
       }
@@ -1040,6 +1078,7 @@
     this.netVersion++;
     this.rev++;
     this.compiled = M.compile(this.net, this.city);
+    this._compKey = this.netVersion + ':' + this.city.geoVer + ':' + this.city.terrainVer;
     const opsSame = M.opsKey(this.compiled) === opsBefore;
     if (CM.Fleet && this.fleet && (!opsSame || ev.fleetAdd?.length)) { CM.Fleet.applyAdd(this, ev.fleetAdd); CM.Fleet.sync(this, merges); this.fleet.ver++; }   // 随线配车落实；拆除线路的列车回到车辆段
     if (CM.OpsAlerts) { try { CM.OpsAlerts.restructure(this, netBefore); } catch (e) { console.error(e); } }   // 贯通、拆开后地铁芯的历史记录跟着调整（只影响显示）
@@ -1095,6 +1134,7 @@
     this.xferV = 1;
     this.netVersion++; this.opsVersion++; this.rev++;
     this.compiled = M.compile(this.net, this.city);
+    this._compKey = this.netVersion + ':' + this.city.geoVer + ':' + this.city.terrainVer;
     m.setNetwork(this.compiled);
     this.logEvent({ tag: '建设', title: done.length ? '换乘改为自建通道：已免费补建 ' + done.length + ' 条' : '换乘改为自建通道',
       desc: '从 网页版 v3.1 起，相邻的两座车站之间不再自动步行换乘，要修换乘通道（车站快捷操作或底部建站按钮里的「换乘通道」）。' + (done.length ? '本存档里原来有人走的站外换乘已补成标准通道，不收费：' + done.slice(0, 8).join('、') + (done.length > 8 ? ' 等' : '') + '。' : '本存档里没有在用的站外换乘。') });
@@ -1104,6 +1144,7 @@
   Game.prototype.refreshOperations = function () {
     this.netVersion++; this.opsVersion++; this.rev++;
     this.compiled = M.compile(this.net, this.city);
+    this._compKey = this.netVersion + ':' + this.city.geoVer + ':' + this.city.terrainVer;
     if (CM.Fleet && this.fleet) { CM.Fleet.sync(this); this.fleet.ver++; }
     this.model.cancelPredict();
     this.model.setNetwork(this.compiled);
