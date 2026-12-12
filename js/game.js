@@ -709,7 +709,7 @@
         due: due, bigChange: bigChange, roadsChanged: roadsChanged, streetsChanged: !!gr.streetsChanged, newUrban: gr.newUrban || 0,
         majorTraffic: _majorTraffic, skipFullSkim: _skipFull, reuseWeekend: _reuseWe,
         N: model.net ? model.net.N : 0, R: model.net ? model.net.R : 0, Z: model.Z,
-        workers: { car: CM.CarPool?.list?.length || 0, od: CM.OdPool?.list?.length || 0, skim: CM.SkimPool?.list?.length || 0 },
+        workers: { car: CM.CarPool?.list?.length || 0, od: CM.OdPool?.list?.length || 0, skim: CM.SkimPool?.list?.length || 0, carWasm: CM.CarPool?.stats?.wasm || 0, carJs: CM.CarPool?.stats?.js || 0, odWasm: CM.OdPool?.stats?.wasm || 0, odJs: CM.OdPool?.stats?.js || 0 },
         phases: CM.PerfLog.roundObj(_mp),
         refresh: due && model._lastRefreshPerf ? CM.PerfLog.roundObj(model._lastRefreshPerf) : null,
         solve: due && model._lastSolvePerf ? CM.PerfLog.roundObj(model._lastSolvePerf) : null,
@@ -854,7 +854,7 @@
             map: this.mapId, months: j.months, from: j.from, to: to,
             totalMs: Math.round(performance.now() - (j.startedAt || performance.now())),
             N: this.model?.net?.N || 0, R: this.model?.net?.R || 0, Z: this.model?.Z || 0,
-            workers: { car: CM.CarPool?.list?.length || 0, od: CM.OdPool?.list?.length || 0, skim: CM.SkimPool?.list?.length || 0 },
+            workers: { car: CM.CarPool?.list?.length || 0, od: CM.OdPool?.list?.length || 0, skim: CM.SkimPool?.list?.length || 0, carWasm: CM.CarPool?.stats?.wasm || 0, carJs: CM.CarPool?.stats?.js || 0, odWasm: CM.OdPool?.stats?.wasm || 0, odJs: CM.OdPool?.stats?.js || 0 },
           });
         }
         this.emit('jumpDone', report || { to, failed: this.econ.failed });

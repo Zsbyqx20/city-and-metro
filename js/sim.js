@@ -168,12 +168,12 @@
   // 稀疏块用 JavaScript 提前结束，稠密块仍可由现有 WASM 内核计算。
   function carWorkerMain() {
     let G = null, W = null, kernel = null, module = null;
-    let requestId = null, roadTime = null, orderedTime = null;
+    let requestId = null, roadTime = null, orderedTime = null, kernelReqId = null;
     onmessage = function (e) {
       const m = e.data;
       if (m.type === 'graph') {
         G = m.G; W = kernel = null; module = m.kernel;
-        requestId = roadTime = orderedTime = null;
+        requestId = roadTime = orderedTime = kernelReqId = null;
         return;
       }
       if (m.type !== 'block') return;
@@ -183,20 +183,16 @@
       if (!roadTime || requestId !== m.req) { postMessage({ req: m.req, b: m.b, stale: true }); return; }
       // 本块各起点需要的终点：tDest[tStart[i]..tStart[i+1])，需求 dem 与之对齐；结果也只回传这些终点（v2.7.1）
       const n = m.origins.length, tStart = m.tStart, tDest = m.tDest, nt = tDest.length;
-      const rowsT = new Float32Array(nt).fill(NaN), rowsK = new Float32Array(nt).fill(NaN);
-      if (module && nt >= n * G.Z * 0.75) {
+      if (module) {
         try {
-          if (!kernel) kernel = roadKernelWorker(module, G);
-          const dense = new Float32Array(n * G.Z);
-          for (let i = 0; i < n; i++) for (let q = tStart[i]; q < tStart[i + 1]; q++) dense[i * G.Z + tDest[q]] = m.dem[q];
-          const result = kernel.solve({ origins: m.origins, dem: dense, time: roadTime });
-          for (let i = 0; i < n; i++) for (let q = tStart[i]; q < tStart[i + 1]; q++) {
-            const k = i * G.Z + tDest[q]; rowsT[q] = result.rowsT[k]; rowsK[q] = result.rowsK[k];
-          }
-          postMessage({ req: m.req, b: m.b, rowsT, rowsK, aux: result.aux, kernel: true }, [rowsT.buffer, rowsK.buffer, result.aux.buffer]);
+          if (!kernel) { kernel = roadKernelWorker(module, G); kernelReqId = null; }
+          if (kernelReqId !== requestId) { kernel.setTime(roadTime); kernelReqId = requestId; }
+          const result = kernel.solve({ origins: m.origins, tStart: tStart, tDest: tDest, dem: m.dem });
+          postMessage({ req: m.req, b: m.b, rowsT: result.rowsT, rowsK: result.rowsK, aux: result.aux, kernel: true }, [result.rowsT.buffer, result.rowsK.buffer, result.aux.buffer]);
           return;
-        } catch (e) { module = kernel = null; }
+        } catch (e) { module = kernel = null; kernelReqId = null; }
       }
+      const rowsT = new Float32Array(nt).fill(NaN), rowsK = new Float32Array(nt).fill(NaN);
       if (!W) W = carWork(G);
       const aux = new Float32Array(G.nA), tP = orderedTime || (orderedTime = carTimes(G, roadTime, W.tP));
       for (let i = 0; i < n; i++) carOriginRow(G, tP, m.origins[i], tDest, tStart[i], tStart[i + 1], m.dem, W, rowsT, rowsK, 0, aux);
@@ -383,21 +379,45 @@
     'walkW', 'occ', 'theta', 'fareFlat', 'fareKm0', 'fareStep', 'fareInc', 'fareCap', 'fareTab', 'bgShare', 'bgSpeed', 'bgWait', 'bgFare', 'roadKeep', 'bgRoad', 'bgSlow', 'accOk', 'gtS', 'tmS', 'kmS', 'perMin', 'capSh', 'capLz', 'habit', 'habAsc', 'habLite', 'hubAsc', 'hubFeed', 'hubEligible',
     'bgNB', 'bgG', 'bgA', 'bgF', 'bgKM', 'bgZs', 'bgZg', 'bgZt', 'bgMax', 'stTheta', 'stGap', 'predMode'];
   function odWorkerMain() {
-    let basis = null, id = 0, work = {}, scratch = {};
+    let basis = null, id = 0, work = {}, scratch = {}, module = null, kernel = null;
     const accMap = new Map();
     onmessage = function (e) {
       const m = e.data;
-      if (m.type === 'basis') { basis = m.data; id = m.id; return; }
+      if (m.type === 'basis') {
+        basis = m.data; id = m.id;
+        if (m.kernel !== undefined) { module = m.kernel; if (!module) kernel = null; }
+        if (module) {
+          try {
+            if (!kernel) kernel = odKernelWorker(module);
+            kernel.setBasis(id, basis, m.skLen || 0);
+          } catch (err) { module = kernel = null; }
+        }
+        return;
+      }
       if (m.type === 'acc') {
-        accMap.set(m.id, m.acc);
+        const flat = kernel ? kernel.flattenAcc(m.acc) : null;
+        accMap.set(m.id, { raw: m.acc, flat: flat });
         if (accMap.size > 2) accMap.delete(accMap.keys().next().value);
         return;
       }
       if (m.type === 'recycle') { work = m.data; return; }
       if (m.type !== 'solve') return;
       if (!basis || id !== m.id || (m.accId && !accMap.has(m.accId))) { postMessage({ req: m.req, stale: true }); return; }
+      const accEntry = m.accId ? accMap.get(m.accId) : null;
+      if (kernel) {
+        try {
+          if (accEntry && !accEntry.flat && accEntry.raw) accEntry.flat = kernel.flattenAcc(accEntry.raw);
+          const res = kernel.solve(m.id, m.accId || 0, accEntry ? accEntry.flat : null, m.input, m.output, m.chLen, work);
+          if (res) {
+            for (const key in m.input) if (ArrayBuffer.isView(m.input[key])) res.transfer.push(m.input[key].buffer);
+            work = {};
+            postMessage({ req: m.req, out: res.out, input: m.input, kernel: true }, res.transfer);
+            return;
+          }
+        } catch (err) { module = kernel = null; }
+      }
       const K = Object.assign({}, basis, m.input), out = {}, transfer = [];
-      K.acc = m.accId ? accMap.get(m.accId) : null;
+      K.acc = accEntry ? accEntry.raw : null;
       if (m.chLen > 0) {
         if (!scratch.choices || scratch.choices.length !== m.chLen) {
           scratch.choices = new Int8Array(m.chLen);
@@ -422,7 +442,7 @@
     };
   }
   const OdPool = {
-    list: null, off: false, seq: 0, keySeq: 0, accSeq: 0, accKeys: new WeakMap(), queue: [],
+    list: null, off: false, seq: 0, keySeq: 0, accSeq: 0, accKeys: new WeakMap(), queue: [], stats: { wasm: 0, js: 0 },
     ready: function () {
       const wp = workerPlan();
       if (this.off || !wp.mode) return false;
@@ -437,7 +457,9 @@
       if (this.list && this.list.length >= count) return true;
       let url;
       try {
+        const kernel = CM.OdKernel;
         const src = '"use strict";\nconst INF=1e30,HW=0,SH=2,LZ=4,NPK=6;\nconst U={dist:' + U.dist.toString() + '};\n' +
+          (kernel ? kernel.worker.toString() : 'function odKernelWorker(){return null;}') + '\n' +
           odOrigin.toString() + '\n' + odWorkerMain.toString() + '\nodWorkerMain();\n';
         url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
         this.list ||= [];
@@ -497,7 +519,9 @@
               const v = K[key]; data[key] = ArrayBuffer.isView(v) ? v.slice() : v;
               if (ArrayBuffer.isView(data[key])) transfer.push(data[key].buffer);
             }
-            s.w.postMessage({ type: 'basis', id: r.key, data: data }, transfer); s.key = r.key;
+            const msg = { type: 'basis', id: r.key, data: data, skLen: K.skT ? K.skT.length : 0, kernel: CM.OdKernel && CM.OdKernel.module };
+            try { s.w.postMessage(msg, transfer); } catch (err) { msg.kernel = null; s.w.postMessage(msg, transfer); }
+            s.key = r.key;
             if (CM.PerfLog && CM.PerfLog._cur) CM.PerfLog._cur.odBasisSent++;
           }
           if (r.accId && s.accIds.indexOf(r.accId) < 0) {
@@ -529,6 +553,7 @@
       try {
         if (m.stale) r.failed = true;
         else {
+          this.stats[m.kernel ? 'wasm' : 'js']++;
           if (!r.alive()) r.failed = true;
           else for (const key of OD_OUT) if (m.out[key]) r.K[key].set(m.out[key]);
           const sk = r.K.skimStore;
