@@ -7,7 +7,19 @@
   const buses = {}, active = new Set(), last = Object.create(null);
   let clickTimer, lastAction = -Infinity, lastReward = -Infinity;
 
-  function ensure() {
+  function unlockSafari(a) {
+    if (!a || a.state === 'closed') return;
+    try {
+      const b = a.createBuffer(1, 1, a.sampleRate || 22050);
+      const s = a.createBufferSource();
+      s.buffer = b;
+      s.connect(a.destination);
+      s.start(0);
+      s.onended = function () { s.onended = null; s.disconnect(); };
+    } catch (e) { /* ignore */ }
+  }
+
+  function ensure(fromGesture) {
     if (!pref.enabled || document.hidden) return null;
     if (!ac) {
       try {
@@ -39,7 +51,10 @@
         for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       } catch (e) { if (ac) ac.close().catch(function () {}); ac = null; return null; }
     }
-    if (ac.state === 'suspended') ac.resume().catch(function () {});
+    if (ac.state === 'suspended' || ac.state === 'interrupted') {
+      if (fromGesture === true || (fromGesture && fromGesture.isTrusted)) unlockSafari(ac);
+      ac.resume().catch(function () {});
+    }
     return ac;
   }
 
