@@ -95,7 +95,8 @@
   const resize = function () {   // 画布尺寸只在首次和窗口变化后读取（每帧读 clientWidth 会触发样式计算）
     if (sized) return W > 0;
     const box = cv.parentNode, cw = box.clientWidth, ch = box.clientHeight; if (!cw || !ch) return false;
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1), k = Math.min(dpr, 2600 / cw);
+    const cap = Number(CM.Settings && CM.Settings.get('dprCap')) || 2;
+    const dpr = Math.min(1.5, cap, window.devicePixelRatio || 1), k = Math.min(dpr, 2600 / cw);
     const w = Math.round(cw * k), h = Math.round(ch * k);
     if (w !== W || h !== H) { W = cv.width = w; H = cv.height = h; cache = null; }
     sc = W / D.w;   // 拍摄像素 → 画布像素
@@ -154,21 +155,39 @@
       ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(uy, ux));
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(-len / 2, -wid / 2, len, wid, wid / 2); else ctx.rect(-len / 2, -wid / 2, len, wid);
-      if (N) { ctx.shadowColor = P.c; ctx.shadowBlur = wid * 2.4; ctx.fillStyle = P.c; ctx.fill(); ctx.shadowBlur = 0; ctx.fillStyle = 'rgba(255,250,228,0.95)'; ctx.fillRect(-len * 0.4, -wid * 0.16, len * 0.8, wid * 0.32); }
-      else { ctx.shadowColor = 'rgba(30,45,70,0.35)'; ctx.shadowBlur = wid; ctx.lineWidth = Math.max(1.4, wid * 0.42); ctx.strokeStyle = '#ffffff'; ctx.stroke(); ctx.shadowBlur = 0; ctx.fillStyle = P.c; ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillRect(-len * 0.36, -wid * 0.12, len * 0.72, wid * 0.24); }
+      if (N) {
+        ctx.globalAlpha = 0.22; ctx.fillStyle = P.c;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(-len / 2 - wid * 0.6, -wid * 0.95, len + wid * 1.2, wid * 1.9, wid * 0.95);
+        else ctx.rect(-len / 2 - wid * 0.6, -wid * 0.95, len + wid * 1.2, wid * 1.9);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(-len / 2, -wid / 2, len, wid, wid / 2); else ctx.rect(-len / 2, -wid / 2, len, wid);
+        ctx.fillStyle = P.c; ctx.fill();
+        ctx.fillStyle = 'rgba(255,250,228,0.95)'; ctx.fillRect(-len * 0.4, -wid * 0.16, len * 0.8, wid * 0.32);
+      } else {
+        ctx.fillStyle = 'rgba(30,45,70,0.2)'; ctx.fillRect(-len / 2, -wid / 2 + wid * 0.25, len, wid);
+        ctx.lineWidth = Math.max(1.4, wid * 0.42); ctx.strokeStyle = '#ffffff'; ctx.stroke();
+        ctx.fillStyle = P.c; ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillRect(-len * 0.36, -wid * 0.12, len * 0.72, wid * 0.24);
+      }
       ctx.restore();
     }
   };
   const frame = function (t) {
     raf = 0; if (!on) return;
     const dt = last ? Math.min(0.1, (t - last) / 1000) : 0;
-    if (last && dt < 0.024) { raf = requestAnimationFrame(frame); return; }   // 约 40 帧 / 秒就够流畅
+    const fpsCap = Number(CM.Settings && CM.Settings.get('fpsCap')) || 0;
+    const minSec = fpsCap > 0 ? Math.max(0.024, (1 / fpsCap) - 0.0015) : 0.024;
+    if (last && dt < minSec) { raf = requestAnimationFrame(frame); return; }   // 默认不高于 40 帧 / 秒，并服从帧率上限
     last = t;
     if (!document.hidden) { for (const T of trains) stepTrain(T, dt); for (const c of cars) stepCar(c, dt); draw(); }
     raf = requestAnimationFrame(frame);
   };
   // Redraw once if the movement preference or display scale changes on the menu.
   const reduced = function () { return CM.Settings && CM.Settings.reducedMotion ? CM.Settings.reducedMotion() : false; };
+  MB.resize = function () { sized = false; if (cv) draw(); };
   MB.run = function (show) {
     clearTimeout(offT);
     if (!show) { offT = setTimeout(function () { on = false; if (raf) { cancelAnimationFrame(raf); raf = 0; } }, 700); return; }   // 背景淡出后再停

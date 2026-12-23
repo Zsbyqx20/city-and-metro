@@ -121,8 +121,10 @@
     this.segDecos = new WeakMap();
     this.heatLayers = new Map();
     this.geoPaths = new WeakMap();
+    this.dirtyFrames = 0;
   }
   CM.Renderer = Renderer;
+  Renderer.prototype.wake = function (n) { this.dirtyFrames = Math.max(this.dirtyFrames || 0, n || 2); };
 
   // ---------------- 地面块后台线程（v2.6 性能，见 tile-worker.js） ----------------
   // 地面块与总览图在独立线程绘制，主线程只贴图。线程按城市版本同步数据（只在真正要画新块时才同步，跳月期间没有开销）；
@@ -246,12 +248,14 @@
       const px = m.bitmap.width * m.bitmap.height;
       R.ground.set(m.key, { cv: m.bitmap, lvl: m.lvl, key: m.key, used: R.frame, px: px, stale: p.stale });
       R.cachePx += px;
+      R.wake(2);
     } else if (m.type === 'overview') {
       if (m.ep !== this.ep) { m.bitmap.close(); return; }
       this.ovBusy = false;
       const old = R.overview; R.overview = m.bitmap; R.overviewAt = performance.now(); this.ovAt = R.overviewAt;
       if (old && old.close) old.close();
       if (R.game && R.game.city.version === m.version && this.ovAirKey === (R._facm && R._facm.airKey)) R.overviewStale = false;
+      R.wake(2);
     }
   };
   function freeTile(e) { if (e.cv.close) e.cv.close(); else e.cv.width = e.cv.height = 1; }
@@ -399,6 +403,7 @@
     o = o || {};
     this.fx.push({ kind: kind, x: x, y: y, o: o, t: -(o.delay || 0), dur: o.dur || FX_DUR[kind] || 1, seed: Math.random() * 1000 });
     if (this.fx.length > 160) this.fx.shift();
+    this.wake(2);
   };
   Renderer.prototype.fxRing = function (ctx, x, y, rw, h) {
     const tmp = {};
@@ -611,12 +616,14 @@
   Renderer.prototype.resize = function () {
     const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
     // 地图细节降档时保持文字与工具清晰。
-    const dpr = this.renderRatio(w, h, 0);
+    const dprCap = Number(CM.Settings && CM.Settings.get('dprCap')) || 2;
+    const dpr = Math.min(dprCap, this.renderRatio(w, h, 0));
     if (w === this.w && h === this.h && dpr === this.dpr) return;
     this.dropThemeStash();
     this.dpr = dpr; this.w = w; this.h = h;
     this.cv.width = Math.max(1, Math.round(w * dpr)); this.cv.height = Math.max(1, Math.round(h * dpr));
     this.cv.style.width = w + 'px'; this.cv.style.height = h + 'px';
+    this.wake(2);
   };
 
   // ---------------- 相机 ----------------
@@ -729,7 +736,7 @@
     c.fly = { fx: c.cx, fy: c.cy, fz: c.zoom, tx: x, ty: y, tzm: zoom || Math.max(c.zoom, 20), t: 0, dur: dur || 0.65 };
     c.anchor = null;
   };
-  Renderer.prototype.setUnder = function (on) { this.cam.tu = on ? 1 : 0; };
+  Renderer.prototype.setUnder = function (on) { this.cam.tu = on ? 1 : 0; this.wake(2); };
   Renderer.prototype.clampCam = function () {
     const c = this.cam;
     c.cx = U.clamp(c.cx, -2, CFG.W + 2); c.cy = U.clamp(c.cy, -2, CFG.H + 2);
@@ -1749,7 +1756,8 @@
   const flushCanvas = function (ctx) { ctx.getImageData(0, 0, 1, 1); };
   Renderer.prototype.groundChunkGen = function* (lvl, ci, cj, whole) {
     const C = CHUNK_PX / lvl, x0 = ci * C, y0 = cj * C;
-    const cv = makeCanvas(CHUNK_PX + 2, CHUNK_PX + 2), ctx = cv.getContext('2d', { willReadFrequently: true });
+    const cv = typeof OffscreenCanvas !== 'undefined' && whole ? new OffscreenCanvas(CHUNK_PX + 2, CHUNK_PX + 2) : makeCanvas(CHUNK_PX + 2, CHUNK_PX + 2);
+    const ctx = cv.getContext('2d', whole ? undefined : { willReadFrequently: true });
     // 条带数（v2.4 加倍）：每条约 4 格高；稠密城区一条以前可达 15–18 ms，返回主菜单、平移时偶有一顿
     const N = whole ? 1 : lvl <= 8 ? 16 : (lvl <= 16 ? 8 : 4), edge = x0 + C > CFG.W || y0 + C > CFG.H;
     for (let s = 0; s < N; s++) {
@@ -5821,9 +5829,9 @@
   };
   Renderer.prototype.drawGateCard = function (ctx, c, G, col, dim) {
     ctx.save();
-    ctx.shadowColor = 'rgba(15,30,55,0.22)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 2;
+    roundRect(ctx, c.x, c.y + 2, c.w, c.h, c.h / 2); ctx.fillStyle = TH.night ? 'rgba(0,0,0,0.3)' : 'rgba(15,30,55,0.12)'; ctx.fill();
     roundRect(ctx, c.x, c.y, c.w, c.h, c.h / 2); ctx.fillStyle = TH.night ? 'rgba(24,34,50,0.94)' : 'rgba(255,255,255,0.96)'; ctx.fill();
-    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = TH.night ? 'rgba(255,255,255,0.1)' : 'rgba(27,54,92,0.12)'; ctx.lineWidth = 1; ctx.stroke();
     ctx.beginPath(); ctx.arc(c.bx, c.by, c.gr, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
     if (dim) { ctx.fillStyle = TH.night ? 'rgba(24,34,50,0.35)' : 'rgba(255,255,255,0.35)'; ctx.fill(); }
     if (c.gate) biArrow(ctx, c.bx, c.by, 1, 0, c.gr * 0.7, '#ffffff', col);   // 城市连接的接驳口：双向箭头，不用飞机
@@ -5934,9 +5942,9 @@
     else { x = U.clamp(gate.x + gate.r + 8, 8, Math.max(8, this.w - w - 8)); y = gate.y - h / 2; if (x < gate.x + gate.r && x + w > gate.x - gate.r) y = n.y < 0 ? gate.y - gate.r - 8 - h : gate.y + gate.r + 8; }
     const d = gatePush(G, x, y, w, h, 10); x += d.x; y += d.y;
     ctx.save();
-    ctx.shadowColor = 'rgba(15,30,55,0.22)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 2;
+    roundRect(ctx, x, y + 2, w, h, 9); ctx.fillStyle = TH.night ? 'rgba(0,0,0,0.3)' : 'rgba(15,30,55,0.12)'; ctx.fill();
     roundRect(ctx, x, y, w, h, 9); ctx.fillStyle = TH.night ? 'rgba(24,34,50,0.94)' : 'rgba(255,255,255,0.96)'; ctx.fill();
-    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = TH.night ? 'rgba(255,255,255,0.1)' : 'rgba(27,54,92,0.12)'; ctx.lineWidth = 1; ctx.stroke();
     ctx.fillStyle = accent; roundRect(ctx, x, y, 4, h, 2); ctx.fill();
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.font = TYPE.title; ctx.fillStyle = TH.ink; ctx.fillText(title, x + 12, y + 13);
@@ -6230,9 +6238,7 @@
     const tc = m.tc, art = m.art, S = SIGN_LOOK[m.sign] || null;
     // 导向柱：立柱 + 牌面（标准为线路色）
     this.box3(ctx, R4(len * 0.92, 0.11, 0.008, 0.008), 0, 4.2 * SM_M, dim([92, 98, 110]), null);
-    if (S && S.glow && N) { ctx.shadowColor = U.rgb(S.panel); ctx.shadowBlur = 10; }
     this.box3(ctx, R4(len * 0.92, 0.11, 0.022, 0.01), 4.2 * SM_M, 6.4 * SM_M, S && S.glow ? S.panel : dim(S ? S.panel : m.col), S && S.top ? (S.glow ? S.top : dim(S.top)) : dim(S ? S.panel : m.col));
-    ctx.shadowBlur = 0;
     if (!art) return;
     const ac = tc || null, ax = -len * 0.35, ay = 0.16;
     if (art === 'sculpture') {
@@ -6241,9 +6247,7 @@
     } else if (art === 'mural') {
       this.box3(ctx, R4(ax, ay, 0.08, 0.006), 0, 4.6 * SM_M, dim(ac || [222, 112, 72]), dim([210, 206, 198]));
     } else if (art === 'light') {
-      if (N) { ctx.shadowColor = U.rgb(ac || [120, 220, 255]); ctx.shadowBlur = 14; }
       for (const k of [-1, 0, 1]) this.box3(ctx, R4(ax + k * 0.035, ay, 0.006, 0.006), 0, (6 + 2.5 * (1 - Math.abs(k))) * SM_M, N ? (ac || [120, 220, 255]) : dim(ac || [150, 200, 230]), N ? [255, 255, 255] : null);
-      ctx.shadowBlur = 0;
     } else if (art === 'memory') {
       this.box3(ctx, R4(ax, ay, 0.1, 0.009), 0, 2.6 * SM_M, dim([172, 144, 112]), dim(ac || [120, 96, 72]));
     }
@@ -6301,7 +6305,6 @@
       const roofT = E.glow ? band : mixRgb(roof, bc, 0.16);   // 雨棚顶面（v3.2）：浅色略带线路色，线路色留在檐口，不再整块涂满
       if (m.first && (m.art || m.sign !== 'std' || m.tc)) this.drawStationDecor(ctx, m, R4, len, dim, N);
       if (m.first && m.tod) this.drawStationTod(ctx, m, R4, len, dim, N);
-      if (E.glow && N) { ctx.shadowColor = U.rgb(m.col); ctx.shadowBlur = 8; }
       if (m.t === 'underground') {
         // 地下站体轮廓（虚线，本线颜色；只在画布上）、两处出入口亭与两端风亭（并排站台只画第一座的）
         if (!ctx.rec) {
@@ -6358,7 +6361,6 @@
         if (LY.inner) for (const [x, hw] of LY.plats) this.box3(ctx, R4(0, x * MC, len * .72, hw * .75 * MC), eh + 8 * SM_M, eh + 9 * SM_M, band, roofT);
         else this.box3(ctx, R4(0, 0, len * 1.02, Math.max(0.052, (LY.out + 2.5) * MC)), eh + 8 * SM_M, eh + 9 * SM_M, band, roofT);   // 雨棚屋面（檐口为线路色）
       }
-      ctx.shadowBlur = 0;
     }
   };
   // 轻轨、有轨电车与胶轮车的站台（v3.6，按线路车辆的型式 m.tf）：站台横向位置按本制式的轨道中心距（m.tc）与车宽，列车停在两侧站台之间。
@@ -6790,6 +6792,7 @@
   Renderer.prototype.setHighlight = function (hl) {
     this.hl = hl ? Object.assign({ t0: this.time, dur: 7 }, hl) : null;
     if (this.hl) for (const it of this.hl.kind === 'multi' ? this.hl.items : [this.hl]) if (it.kind === 'region') this.regionMask(it.region);
+    this.wake(2);
   };
   // 区域范围：W×H 掩膜（填充）与边界线段（世界坐标），按区域缓存
   Renderer.prototype.regionMask = function (k) {

@@ -336,7 +336,7 @@
     workerReleaseTimer = setTimeout(releaseIdleWorkers, 500);
   };
 
-  let last = performance.now(), lastTimePaint = -1e9;
+  let last = performance.now(), lastTimePaint = -1e9, lastStepAt = -1e9;
   // 只计实际绘制的帧。换城、切档和标签页恢复到前台后重新取样。
   let sampleStart = 0, previousPaint = 0;
   const intervals = [];
@@ -361,36 +361,51 @@
     ui.updateRenderStats();
   }
   let idleN = 0, uiDt = 0, inputAt = 0;
-  for (const ev of ['pointermove', 'pointerdown', 'wheel', 'keydown']) window.addEventListener(ev, function () { inputAt = performance.now(); }, { capture: true, passive: true });
+  const markInput = function () { inputAt = performance.now(); };
+  for (const ev of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'click']) window.addEventListener(ev, markInput, { capture: true, passive: true });
+  CM.Settings.on(function () { markInput(); R.wake(2); });
   const isStill = function (g, t) {
     return g.speed === 0 && !g.jumping && !g.pending && !g.draft && !R.interacting && t - inputAt > 600 && !waiting && !R.warmUntil && R.cam.t === R.cam.view && !R.stats.pendingVisible
-      && !(R.fx && R.fx.length) && !R.hl && !R.cam.fly && !(R.p3 && R.v3?.modelsPending) && !R.overviewJob && !CM.Follow.active() && !CM.Tutorial.active();
+      && !(R.dirtyFrames > 0) && !(R.fx && R.fx.length) && !R.hl && !R.cam.fly && !(R.p3 && R.v3?.modelsPending) && !R.overviewJob && !CM.Follow.active() && !CM.Tutorial.active();
   };
   function frame(t) {
     requestAnimationFrame(frame);
+    // 新进度载入中（地图数据已切换到新城市）：暂停模拟与绘制，画面停在载入界面下的最后一帧
+    if (loading) { last = t; return; }
+    const g = CM.game;
+    if (!g) { last = t; return; }
+    // 后台标签页：暂停时直接休眠，运行中跳过画面绘制
+    if (document.hidden && g.speed === 0 && !g.jumping && !g.pending) { last = t; return; }
+    // 帧率上限（省电）：快进与月结期间不限制逻辑推进，仅在正常游玩时按设定帧率节流
+    const fpsCap = Number(CM.Settings.get('fpsCap')) || 0;
+    const minFrameMs = fpsCap > 0 && !g.jumping && !g.pending && !waiting ? (1000 / fpsCap - 1.5) : 0;
+    if (minFrameMs > 0 && t - lastStepAt < minFrameMs) return;
+    lastStepAt = t;
     const workStarted = performance.now();
     R.frameWorkStart = workStarted;
     const dt = Math.min(0.1, Math.max(0, (t - last) / 1000));
     last = t;
-    // 新进度载入中（地图数据已切换到新城市）：暂停模拟与绘制，画面停在载入界面下的最后一帧
-    if (loading || R.scenePaused || R.contextLost) return;
-    const g = CM.game;
-    if (g) {
-      try { g.update(dt); } catch (e) { console.error(e); }
+    if (loading || R.scenePaused || R.contextLost) { last = t; return; }
+    try { g.update(dt); } catch (e) { console.error(e); }
+    const still = !document.hidden && !(CM.NetMap && CM.NetMap.isOpen()) && isStill(g, t);
+    if (!still) {
       try { CM.agents.update(dt, g, R); } catch (e) { console.error(e); }
       try { CM.Follow.tick(dt); } catch (e) { console.error(e); }
       try { CM.Tutorial.tick(dt); } catch (e) { console.error(e); }
       try { tools.tick(dt); } catch (e) { console.error(e); }
-    } else return;
+    }
     // 推进或月结时降低地图重绘频率，状态和输入仍走正常的界面循环。
-    const overlay = CM.NetMap && CM.NetMap.isOpen();
+    const overlay = document.hidden || (CM.NetMap && CM.NetMap.isOpen());
     const paintInterval = g.jumping ? CFG.perf.jumpRenderMs : g.pending ? CFG.perf.settlementRenderMs : 0;
     const hold = overlay || (paintInterval && t - lastTimePaint < paintInterval);
-    // 静止画面降频（v2.5 性能）：暂停、没有操作、没有待补的地图块和动画时每 6 帧才重绘一次，把 CPU 与 GPU 省下来
-    const still = !hold && isStill(g, t);
-    idleN = still ? idleN + 1 : 0;
-    const paint = !hold && (!still || idleN % 6 === 0);
-    if (paint) { lastTimePaint = t; try { R.render(dt, ui); if (!R.scenePaused && !R.contextLost) recordPaint(t); } catch (e) { R.suspendScene(e); } }
+    // 静止画面真正休眠：暂停且无操作、无待补瓦片和动画时仅补画最后一帧，之后 0 FPS 停绘，待任意交互/状态变化立即唤醒
+    idleN = (!hold && still) ? idleN + 1 : 0;
+    const paint = !hold && (!still || idleN === 1);
+    if (paint) {
+      if (R.dirtyFrames > 0) R.dirtyFrames--;
+      lastTimePaint = t;
+      try { R.render(dt, ui); if (!R.scenePaused && !R.contextLost) recordPaint(t); } catch (e) { R.suspendScene(e); }
+    }
     // 界面与环境音是低优先级任务：镜头移动时约 20 次/秒，其余时间每帧（dt 累计，不丢时间）
     uiDt += dt;
     if (!R.interacting || uiDt >= 0.05) {
@@ -418,7 +433,7 @@
     }, true);
   }
   window.addEventListener('beforeunload', function () { if (!loading && CM.game && !ui.isSaved()) ui.doAutosave(); });
-  window.addEventListener('resize', function () { R.resize(); });
+  window.addEventListener('resize', function () { markInput(); R.resize(); R.wake(2); });
 
   R.resize();
   R.cam.zoom = R.cam.tz = 17; R.cam.view = 1; R.cam.t = 1;

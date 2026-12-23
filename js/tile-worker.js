@@ -72,7 +72,7 @@ self.matchMedia = function () { return {matches:false}; };
         const bm = r.value.transferToImageBitmap();
         self.postMessage({ type: 'tile', key: m.key, lvl: m.lvl, ep: m.ep, bitmap: bm }, [bm]);
       } else if (m.type === 'overview') {
-        const lvl = 4, cv = new OffscreenCanvas(CFG.W * lvl, CFG.H * lvl), x = cv.getContext('2d', { willReadFrequently: true });
+        const lvl = 4, cv = new OffscreenCanvas(CFG.W * lvl, CFG.H * lvl), x = cv.getContext('2d');
         x.setTransform(lvl, 0, 0, lvl, 0, 0);
         R.drawGround(x, 0, 0, CFG.W, CFG.H, lvl);
         const bm = cv.transferToImageBitmap();

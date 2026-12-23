@@ -95,6 +95,16 @@ input, select { font-family: inherit; font-size: 13px; color: var(--text); backg
 .hidden { opacity: 0 !important; pointer-events: none !important; }
 /* 界面毛玻璃：模糊半径越大，地图每帧变化时 GPU 重新模糊的开销越大（v2.1 由 14px 降到 9px，观感接近、移动地图更流畅） */
 .glass { background: var(--surface); border: 1px solid var(--glass-edge); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(9px) saturate(1.15); -webkit-backdrop-filter: blur(9px) saturate(1.15); }
+/* 省电模式（关闭实时毛玻璃）：用高不透明度卡片背景替代 backdrop-filter，大幅降低高分屏 GPU 合成开销 */
+:root[data-glass="off"] { --surface: rgba(255, 255, 255, 0.96); }
+:root[data-theme="dark"][data-glass="off"] { --surface: rgba(22, 31, 46, 0.96); }
+:root[data-glass="off"] .glass,
+:root[data-glass="off"] .pausechip,
+:root[data-glass="off"] #banner .b,
+:root[data-glass="off"] .sat-dock,
+:root[data-glass="off"] .ms2-item,
+:root[data-glass="off"] .vx-head,
+:root[data-glass="off"] .nm-legend { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .muted { color: var(--muted); }
 .faint { color: var(--faint); }
 .good { color: var(--good); }
