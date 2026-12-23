@@ -16,6 +16,8 @@ const documentationAssets = new Set([
   'img/screenshot-economy-statistics.png',
 ]);
 export const isDocumentationAsset = (root, file) => documentationAssets.has(path.relative(root, file).split(path.sep).join('/'));
+const systemMetadata = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
+export const isSystemMetadata = file => systemMetadata.has(path.basename(file));
 const manifestName = 'game-manifest.json';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -44,7 +46,7 @@ export async function inspectGame(root = projectRoot) {
     const info = await lstat(file);
     if (info.isSymbolicLink()) throw new Error('游戏资源不允许链接：' + file);
     if (info.isDirectory()) {
-      for (const name of (await readdir(file)).sort()) await scan(path.join(file, name));
+      for (const name of (await readdir(file)).sort()) if (!systemMetadata.has(name)) await scan(path.join(file, name));
       return;
     }
     if (!info.isFile()) throw new Error('资源不是普通文件：' + file);

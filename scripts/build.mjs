@@ -1,7 +1,7 @@
 import { cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deploymentEntry, gameEntries, isDocumentationAsset, writeManifest, verifyGame } from './verify-game.mjs';
+import { deploymentEntry, gameEntries, isDocumentationAsset, isSystemMetadata, writeManifest, verifyGame } from './verify-game.mjs';
 import { checkRoadKernel } from './build-road-kernel.mjs';
 import { simulationStamp } from './sim-stamp.mjs';
 import { geoIndex } from './geo-index.mjs';
@@ -44,7 +44,7 @@ await mkdir(output);
 for (const entry of entries) {
   await cp(path.join(root, entry), path.join(output, entry), {
     recursive: true,
-    filter: source => !isDocumentationAsset(root, source),
+    filter: source => !isDocumentationAsset(root, source) && !isSystemMetadata(source),
   });
 }
 const { html, manifest } = deploymentEntry(await readFile(path.join(root, 'index.html'), 'utf8'), source);
@@ -78,6 +78,7 @@ let count = 0;
 let bytes = 0;
 async function inspect(directory) {
   for (const item of await readdir(directory, { withFileTypes: true })) {
+    if (isSystemMetadata(item.name)) continue;
     const absolute = path.join(directory, item.name);
     if (item.isSymbolicLink()) throw new Error(`Symbolic link in deployment: ${absolute}`);
     if (item.isDirectory()) { await inspect(absolute); continue; }
