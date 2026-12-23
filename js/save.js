@@ -175,11 +175,18 @@
       if (pending.cancelled) return { ok: false, error: '该进度或存档已被删除，本次写入已取消' };
       const idx = readIndex(true); let slotId = opts.slotId;
       if (kind === 'auto') {
-        const a1 = idx.slots[snap.id + '.a1'], a2 = idx.slots[snap.id + '.a2'];
-        slotId = !a1 ? snap.id + '.a1' : (!a2 ? snap.id + '.a2' : (a1.savedAt <= a2.savedAt ? snap.id + '.a1' : snap.id + '.a2'));
+        const autoN = Math.max(2, Number(CM.Settings && CM.Settings.get('autoSlots')) || CFG.saves.autoSlots || 2);
+        let pick = null, oldest = Infinity;
+        for (let i = 1; i <= autoN; i++) {
+          const id = snap.id + '.a' + i, s = idx.slots[id];
+          if (!s) { pick = id; break; }
+          if ((s.savedAt || 0) < oldest) { oldest = s.savedAt || 0; pick = id; }
+        }
+        slotId = pick;
       } else if (!slotId || !idx.slots[slotId]) {
+        const maxM = Math.max(1, Number(CM.Settings && CM.Settings.get('manualSlots')) || CFG.saves.maxManual || 12);
         const manual = Object.values(idx.slots).filter(function (s) { return s.gameId === snap.id && s.kind === 'manual'; });
-        if (manual.length >= CFG.saves.maxManual) return { ok: false, error: '该进度的手动存档已达上限（' + CFG.saves.maxManual + ' 个），请覆盖或删除旧存档' };
+        if (manual.length >= maxM) return { ok: false, error: '该进度的手动存档已达上限（' + maxM + ' 个），请覆盖或删除旧存档' };
         slotId = snap.id + '.m' + uniqueWriteId();
       }
       const old = idx.slots[slotId];

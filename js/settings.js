@@ -14,10 +14,15 @@
     colorBlind: false,    // 色盲辅助配色及非颜色识别提示，只影响显示
     agents: true,         // 车辆、行人与列车动画
     gfx: 'auto', renderer: 'auto', resolution: 'auto', renderStats: false,
+    fpsCap: 30,           // 帧率上限：30 | 60 | 0（不限）
+    dprCap: 1.5,          // 画布分辨率倍率上限：1 | 1.5 | 2
+    glassBlur: false,     // 界面毛玻璃实时模糊（关闭可显著降低 GPU 发热）
     sound: true, volume: 0.6,   // 总开关与总音量
     trainVol: 0.7, ambVol: 0.6, // 列车音效、城市环境音（v2.0）
     autosave: true,
     hideSaveNote: false,
+    autoSlots: 2,         // 自动存档轮换槽位数：2 | 5 | 10 | 20
+    manualSlots: 12,      // 手动存档上限：12 | 24 | 50 | 100
     nightFast: true, peakSlow: false, curveMode: 'smooth',
     grid: false, gridSnap: true,  // 视图工具及设置「游戏」页中的网格吸附
     gridUnit: 'km', scaleBar: true,
@@ -47,6 +52,11 @@
   cur.renderStats = cur.renderStats === true;
   cur.colorBlind = cur.colorBlind === true;
   if (!['auto','standard','high'].includes(cur.gfx)) cur.gfx='auto';
+  if (![0, 30, 60].includes(Number(cur.fpsCap))) cur.fpsCap = DEF.fpsCap; else cur.fpsCap = Number(cur.fpsCap);
+  if (![1, 1.5, 2].includes(Number(cur.dprCap))) cur.dprCap = DEF.dprCap; else cur.dprCap = Number(cur.dprCap);
+  if (![2, 5, 10, 20].includes(Number(cur.autoSlots))) cur.autoSlots = DEF.autoSlots; else cur.autoSlots = Number(cur.autoSlots);
+  if (![12, 24, 50, 100].includes(Number(cur.manualSlots))) cur.manualSlots = DEF.manualSlots; else cur.manualSlots = Number(cur.manualSlots);
+  cur.glassBlur = cur.glassBlur === true;
   cur.immersive = cur.immersive === true;
   if (!['km', 'deg'].includes(cur.gridUnit)) cur.gridUnit = 'km';
   if (!['zh-CN', 'zh-TW', 'en'].includes(cur.language)) cur.language = 'zh-CN';
@@ -72,7 +82,11 @@
       if (k === 'resolution') v = resolution(v);
       if (k === 'mapView' && v !== '2d') v = '3d';
       if (k === 'renderer' && v !== 'webgl') v = 'auto';
-      if (k === 'colorBlind' || k === 'immersive' || k === 'renderStats') v = v === true;
+      if (k === 'colorBlind' || k === 'immersive' || k === 'renderStats' || k === 'glassBlur') v = v === true;
+      if (k === 'fpsCap') v = [0, 30, 60].includes(Number(v)) ? Number(v) : DEF.fpsCap;
+      if (k === 'dprCap') v = [1, 1.5, 2].includes(Number(v)) ? Number(v) : DEF.dprCap;
+      if (k === 'autoSlots') v = [2, 5, 10, 20].includes(Number(v)) ? Number(v) : DEF.autoSlots;
+      if (k === 'manualSlots') v = [12, 24, 50, 100].includes(Number(v)) ? Number(v) : DEF.manualSlots;
       if (k === 'recentColors') v = recent(v);
       if (k === 'detail') v = v === 'simple' ? 'simple' : 'pro';
       if (cur[k] === v) return;
@@ -108,7 +122,9 @@
       if (CM.Sound && (!k || k === 'ambVol')) CM.Sound.setAmbVolume(cur.ambVol);
       if (CM.R && (!k || k === 'labels' || k === 'agents')) { CM.R.labelsOn = cur.labels !== 'none'; CM.R.mapLabelsOn = cur.labels === 'all'; CM.R.agentsOn = cur.agents; }
       if (CM.R && (!k || k === 'lineTags')) CM.R.labelImage = null;
-      if (!k || k === 'lighting') { root.dataset.lighting = cur.lighting === false ? 'off' : 'on';  }
+      if (!k || k === 'lighting') { root.dataset.lighting = cur.lighting === false ? 'off' : 'on'; }
+      if (!k || k === 'glassBlur') root.dataset.glass = cur.glassBlur ? 'on' : 'off';
+      if (!k || k === 'dprCap') { if (CM.R) { CM.R.resize(); CM.R.wake(2); } if (CM.MenuBg && CM.MenuBg.resize) CM.MenuBg.resize(); }
     },
   };
   if (mq && mq.addEventListener) mq.addEventListener('change', function () { if (cur.theme === 'auto') Settings.apply('theme'); });

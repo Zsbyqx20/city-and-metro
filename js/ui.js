@@ -2970,9 +2970,12 @@
           row('eyeOff', '沉浸模式', toggle('immersive'), '城市中隐藏全部界面，只看画面' + (CM.Keys.hint('ui.hideUI') ? '（' + CM.Keys.hint('ui.hideUI') + ' 切换）' : '')),
           group('地图'),
           row('view3d', '画质', seg('gfx', [['auto', '自动'], ['standard', '标准'], ['high', '高质量']]), '自动：按画面负载调整细节。标准：减少远景细节和动画，优先流畅。高质量：保留更多细节，优先画面。'),
-        row('view3d', '渲染后端', seg('renderer', [['auto', '优先 WebGPU'], ['webgl', 'WebGL 2']]), 'WebGPU 绘制动态交通并合成画面，城市场景使用 WebGL 2。不支持时自动回退，可在渲染统计中查看。'),
+          row('view3d', '渲染后端', seg('renderer', [['auto', '优先 WebGPU'], ['webgl', 'WebGL 2']]), 'WebGPU 绘制动态交通并合成画面，城市场景使用 WebGL 2。不支持时自动回退，可在渲染统计中查看。'),
           row('expand', '渲染分辨率', seg('resolution', [['auto', '自动'], ['native', '原生'], ['1080p', '1080p'], ['1440p', '1440p'], ['4k', '4K']]), '自动按负载调整，原生跟随窗口实际像素。固定档按窗口比例缩放，手机会限制像素总量。'),
           row('chart', '渲染统计', toggle('renderStats'), '在地图上显示实际分辨率、绘制帧率和帧间隔 P95。暂停且画面静止时会减少重绘。'),
+          row('clock', '帧率上限', seg('fpsCap', [[30, '30 FPS'], [60, '60 FPS'], [0, '不限']]), '30 FPS 可显著降低高刷屏功耗与发热；快进和月结不受影响'),
+          row('expand', '渲染倍率', seg('dprCap', [[1, '1× 省电'], [1.5, '1.5× 均衡'], [2, '2× 高清']]), '限制地图画布的像素倍率（界面文字仍保持原生清晰），4K 屏下调可大幅减少 GPU 发热'),
+          row('sun', '界面毛玻璃', toggle('glassBlur'), '开启后浮层面板实时模糊下方地图；关闭可显著减轻 Safari 等浏览器的 GPU 负担'),
           row('label', '地图标注', seg('labels', [['all', '全部'], ['stations', '仅车站'], ['none', '关闭']])),
           row('car', '车辆与行人', toggle('agents'), '关闭后交通模拟照常进行，只是不显示运动的车辆和行人'),
           group('辅助功能'),
@@ -3044,6 +3047,8 @@
       },
       data: function () {
         return [group('存档'), h('div', { class: 'set-note' }, '进度保存在当前浏览器、当前网址的站点数据（' + CM.Save.backend() + '）中；更换环境前请导出备份。')].concat(extra('data'), [
+          row('save', '自动存档数量', seg('autoSlots', [[2, '2 个'], [5, '5 个'], [10, '10 个'], [20, '20 个']]), '每个进度轮换保留的自动存档槽位数（默认 2 个）'),
+          row('save', '手动存档上限', seg('manualSlots', [[12, '12 个'], [24, '24 个'], [50, '50 个'], [100, '100 个']]), '每个进度允许保存的手动存档数量上限（默认 12 个）'),
           row('folder', '存档管理', h('button', { class: 'btn sm', onclick: function () { self.showSaveManager(inGame); } }, '打开'), '查看、改名、导入或导出全部进度与存档')]);
       },
       about: function () {
@@ -3242,8 +3247,10 @@
     draw();
     this.screenRefresh = draw;
     const back = function () { if (onBack) onBack(); else if (inGame) self.closeScreen(); else if (mapId) self.showMapSelect(mapId); else self.showStart(); };
+    const autoN = Number(CM.Settings && CM.Settings.get('autoSlots')) || CFG.saves.autoSlots || 2;
+    const manN = Number(CM.Settings && CM.Settings.get('manualSlots')) || CFG.saves.maxManual || 12;
     const card = h('div', { class: 'card wide' }, this.cardHead('folder', 'b-blue', '读取存档' + (mapId && CM.MAPS[mapId] ? ' · ' + CM.mapDisplayName(mapId) : '')),
-      h('div', { class: 'note' }, '存档保存在当前浏览器、当前网址的站点数据中。每个进度相互独立；自动保存使用两个轮换槽位，手动存档最多 ' + CFG.saves.maxManual + ' 个。导入存档会新增槽位；同一进度已存在时创建独立副本。更换网址、浏览器或设备前请先导出备份。'),
+      h('div', { class: 'note' }, '存档保存在当前浏览器、当前网址的站点数据中。每个进度相互独立；自动保存使用 ' + autoN + ' 个轮换槽位，手动存档最多 ' + manN + ' 个（可在「设置 → 存档」中调整）。导入存档会新增槽位；同一进度已存在时创建独立副本。更换网址、浏览器或设备前请先导出备份。'),
       list, fileIn,
       h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: function () { fileIn.click(); } }, ic('import'), '导入存档文件'), h('button', { class: 'btn primary', onclick: back }, inGame ? '关闭' : '返回')));
     this.openScreen(card, back);
