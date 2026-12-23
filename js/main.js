@@ -261,7 +261,8 @@
         end();
         if (!prev) CM.MenuBg.run(true);
         if (e && e.code === 'LOAD_TIMEOUT') for (const pool of [CM.SkimPool, CM.OdPool, CM.CarPool, CM.DemandPool]) if (pool) pool.fail('载入计算长时间未响应');
-        CM.useMap(job.mapId || 'gz');
+        if (prev) CM.useMap(job.mapId);
+        else CM.useMenuMap();
         CM.releaseGeos();
         if (prev && CM.game === prev) {
           if (prev.model) prev.model.retired = job.prevRetired;
@@ -314,7 +315,7 @@
     if (CM.CityLink) CM.CityLink.clear();
     if (CM.Follow) CM.Follow.stop(true);
     if (CM.Tutorial) CM.Tutorial.detach();
-    CM.useMap('gz');   // 开始界面背景是广州
+    CM.useMenuMap();
     CM.releaseGeos();
     ui.closeSearch();
     if (CM.NetMap) CM.NetMap.close();
@@ -399,8 +400,10 @@
     const paintInterval = g.jumping ? CFG.perf.jumpRenderMs : g.pending ? CFG.perf.settlementRenderMs : 0;
     const hold = overlay || (paintInterval && t - lastTimePaint < paintInterval);
     // 静止画面真正休眠：暂停且无操作、无待补瓦片和动画时仅补画最后一帧，之后 0 FPS 停绘，待任意交互/状态变化立即唤醒
+    // 客流图动画（v3.4.1）仍需重绘时按每两帧一次的节奏画面，不休眠
     idleN = (!hold && still) ? idleN + 1 : 0;
-    const paint = !hold && (!still || idleN === 1);
+    const flowing = !!(ui.roadFlow && ui.roadFlow.animate);
+    const paint = !hold && (!still || idleN === 1 || (flowing && idleN % 2 === 0));
     if (paint) {
       if (R.dirtyFrames > 0) R.dirtyFrames--;
       lastTimePaint = t;
@@ -446,5 +449,4 @@
   CM.Save.init().then(startMenu, startMenu).catch(e => {
     console.error(e); window.dispatchEvent(new Event('metro-failed'));
   });
-  setTimeout(function () { if (CM.prewarmThumbs) CM.prewarmThumbs(document.documentElement.dataset.theme); }, 1500);
 })(window.CM);

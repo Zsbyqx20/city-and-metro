@@ -65,7 +65,7 @@ struct OdState {
     // Per-solve dynamic inputs
     co: [f64; NPK],
     cr: [f64; NPK],
-    params_f64: [f64; 32],
+    params_f64: [f64; 38],
     params_i32: [i32; 16],
     fare_tab: Vec<f64>,
     fare_tab_len: usize,
@@ -98,7 +98,7 @@ struct OdState {
     // Outputs
     car_dem: Vec<f32>,
     has_car: Vec<u8>,
-    s_out: [f64; 14],
+    s_out: [f64; 13],
     p_t: [f64; NPK],
     p_m: [f64; NPK],
     z_trips: Vec<f32>,
@@ -160,7 +160,7 @@ impl OdState {
             z_feed_d: Vec::new(),
             co: [0.; NPK],
             cr: [0.; NPK],
-            params_f64: [0.; 32],
+            params_f64: [0.; 38],
             params_i32: [0; 16],
             fare_tab: vec![0.; 64],
             fare_tab_len: 1,
@@ -185,7 +185,7 @@ impl OdState {
             st_c: vec![0.; 64],
             car_dem: vec![0.; n_skim],
             has_car: vec![0; z],
-            s_out: [0.; 14],
+            s_out: [0.; 13],
             p_t: [0.; NPK],
             p_m: [0.; NPK],
             z_trips: vec![0.; z],
@@ -317,6 +317,13 @@ impl OdState {
         let hf_km = self.params_f64[29];
         let hf_k = self.params_f64[30];
         let hf_min = self.params_f64[31];
+        let m_asc = self.params_f64[32];
+        let service_raw = self.params_f64[33];
+        let service = if service_raw > 0. { service_raw } else { 1. };
+        let fd_km = self.params_f64[34];
+        let fd_k = self.params_f64[35];
+        let fd_min = self.params_f64[36];
+        let fd_per_km = self.params_f64[37];
 
         let fac_w = self.params_i32[0] != 0;
         let od_ok = self.params_i32[1] != 0;
@@ -324,6 +331,7 @@ impl OdState {
         let pred_mode = self.params_i32[3] != 0;
         let has_habit = self.params_i32[4] != 0;
         let has_hf = self.params_i32[5] != 0;
+        let has_feeder = self.params_i32[8] != 0;
         let hf_per_km = f64::from_bits(((self.params_i32[7] as u32 as u64) << 32) | (self.params_i32[6] as u32 as u64));
 
         let fare_tab_n = self.fare_tab_len - 1;
@@ -333,7 +341,7 @@ impl OdState {
         // Zero outputs
         self.car_dem.fill(0.);
         self.has_car.fill(0);
-        self.s_out = [0.; 14];
+        self.s_out = [0.; 13];
         self.p_t = [0.; NPK];
         self.p_m = [0.; NPK];
         self.f_in.fill(0.);
@@ -496,6 +504,13 @@ impl OdState {
                     let mut f_time = 0.0f64;
                     let mut f_fare = 0.0f64;
                     let mut f_km = 0.0f64;
+                    let mut r_sh = 0.0f64;
+                    let mut r_m = 0.0f64;
+                    let mut r_s = 0usize;
+                    let mut r_t = 0usize;
+                    let mut r_time = 0.0f64;
+                    let mut r_fare = 0.0f64;
+                    let mut r_km = 0.0f64;
                     let hub_t = if j >= z && get(&self.hub_eligible, j - z) != 0 { comp[5] } else { 0. };
                     let mut gt_best = gt_car;
                     let mut ind = 0.0f64;
@@ -637,10 +652,10 @@ impl OdState {
                                     m_time /= sum_p;
                                     for qq in 0..n_ch { ch_p[qq] /= sum_p; }
                                 }
-                                p_mc = 1. / (1. + (theta * (gt_m - gt_car - hab_asc * hb)).exp());
+                                p_mc = 1. / (1. + (theta * (gt_m - gt_car - hab_asc * hb - m_asc)).exp());
                                 q = fo * fd * p_mc;
                                 q_h = if hub_t > 0. && hub_asc > 0. {
-                                    fo * fd / (1. + (theta * (gt_m - gt_car - hab_asc * hb - hub_asc)).exp())
+                                    fo * fd / (1. + (theta * (gt_m - gt_car - hab_asc * hb - m_asc - hub_asc)).exp())
                                 } else {
                                     q
                                 };
@@ -699,7 +714,7 @@ impl OdState {
                                     }
                                     let f_idx = if f_n > fare_tab_n { fare_tab_n } else { f_n };
                                     let gt_f = best_h + f_min + get(&self.fare_tab, f_idx);
-                                    let p_f = 1. / (1. + (theta * (gt_f - gt_car - hab_asc * hb - hub_asc)).exp());
+                                    let p_f = 1. / (1. + (theta * (gt_f - gt_car - hab_asc * hb - m_asc - hub_asc)).exp());
                                     f_m = hub_t * (1. - fc) * feed * fh * p_f;
                                     f_s = a2;
                                     f_t = b2;
@@ -708,20 +723,83 @@ impl OdState {
                                 }
                             }
                         }
+
+                        // 通勤接驳只补足居住端步行未覆盖的需求，枢纽旅客已另算。
+                        if has_feeder && has_acc && self.has_feed && f0 - hub_t > 0. {
+                            let (zc, zh) = if is_out { (o, d) } else { (d, o) };
+                            let fc = get(&self.z_cov, zc) as f64;
+                            let fh = get(&self.z_cov, zh) as f64;
+                            let lh0 = get(&self.zl_start, zh) as usize;
+                            let lh1 = get(&self.zl_start, zh + 1) as usize;
+                            let sf = if zc < z { get(&self.z_feed_s, zc) } else { -1 };
+                            if fc < 1. && fh > 0. && lh1 > lh0 && sf >= 0 {
+                                let sfu = sf as usize;
+                                let dk = get(&self.z_feed_d, zc) as f64;
+                                let denom = if fd_km - 1. > 0.5 { fd_km - 1. } else { 0.5 };
+                                let feed = fd_k * ((fd_km - dk) / denom).clamp(0., 1.);
+                                let mut bh: i32 = -1;
+                                let mut best_r = INF;
+                                let mut bw_r = 0.0f64;
+                                if feed > 0. {
+                                    for b in lh0..lh1 {
+                                        let sb = get(&self.zl_s, b) as usize;
+                                        if sb == sfu { continue; }
+                                        let g2 = get(&self.gt_s, if is_out { sfu * n_st + sb } else { sb * n_st + sfu }) as f64;
+                                        if g2 >= INF { continue; }
+                                        let wb = get(&self.zl_w, b) as f64;
+                                        let w = walk_w * wb + g2;
+                                        if w < best_r { best_r = w; bh = sb as i32; bw_r = wb; }
+                                    }
+                                }
+                                if bh >= 0 {
+                                    let bhu = bh as usize;
+                                    let (a2, b2) = if is_out { (sfu, bhu) } else { (bhu, sfu) };
+                                    let ix2 = a2 * n_st + b2;
+                                    r_km = get(&self.km_s, ix2) as f64;
+                                    r_fare = fare_flat;
+                                    let mut r_n = 0usize;
+                                    if fare_inc > 0. && r_km > fare_km0 {
+                                        let rn_f = ((r_km - fare_km0) / fare_step - 1e-9).ceil();
+                                        if rn_f > 0. {
+                                            r_n = rn_f as usize;
+                                            r_fare += (r_n as f64) * fare_inc;
+                                            if fare_cap > 0. && r_fare > fare_cap { r_fare = fare_cap; }
+                                        }
+                                    }
+                                    let r_idx = if r_n > fare_tab_n { fare_tab_n } else { r_n };
+                                    let r_min = fd_min + fd_per_km * dk;
+                                    let gt_r = best_r + r_min + get(&self.fare_tab, r_idx);
+                                    r_sh = (1. - fc) * fh * feed / (1. + (theta * (gt_r - gt_car - hab_asc * hb - m_asc)).exp());
+                                    r_m = (f0 - hub_t) * r_sh;
+                                    r_s = a2;
+                                    r_t = b2;
+                                    r_time = bw_r + r_min + get(&self.tm_s, ix2) as f64;
+                                    if gt_r < gt_best { gt_best = gt_r; }
+                                }
+                            }
+                        }
                     }
 
-                    let metro_b = f0 * q + if hub_t > 0. { hub_t * (q_h - q) } else { 0. };
+                    // 停运时段的出行回到非地铁方式，步行进站、枢纽接驳、居民接驳和诱增需求都遵循这个比例。
+                    if service < 1. {
+                        q *= service; q_h *= service; p_mc *= service;
+                        f_m *= service; r_sh *= service; r_m *= service;
+                    }
+                    let metro_b = (f0 - hub_t) * q + hub_t * q_h;
                     let ind_m = ind * p_mc;
                     let f_tot = f0 + ind;
-                    let metro = metro_b + ind_m + f_m;
-                    if bs >= 0 && metro - f_m > 0. {
-                        let mw = metro - f_m;
+                    let m_w = metro_b + ind_m;
+                    let metro = m_w + f_m + r_m;
+                    if bs >= 0 && m_w > 0. {
                         for qq in 0..n_ch {
-                            add_f32(&mut self.ds, ch_a[qq] * n_st + ch_b[qq], mw * ch_p[qq]);
+                            add_f32(&mut self.ds, ch_a[qq] * n_st + ch_b[qq], m_w * ch_p[qq]);
                         }
                     }
                     if f_m > 0. {
                         add_f32(&mut self.ds, f_s * n_st + f_t, f_m);
+                    }
+                    if r_m > 0. {
+                        add_f32(&mut self.ds, r_s * n_st + r_t, r_m);
                     }
                     let car = f_tot - metro;
                     let on_road = car + metro * road_keep;
@@ -733,9 +811,9 @@ impl OdState {
                     self.s_out[1] += metro;
                     self.s_out[2] += car;
                     let mut t_car = if bg_share > 0. {
-                        (1. - bg_share) * (ct + car_access * 0.5) + bg_share * t_bg
+                        (1. - bg_share) * (ct + car_access) + bg_share * t_bg
                     } else {
-                        ct + car_access * 0.5
+                        ct + car_access
                     };
                     if s_b > 0. {
                         t_car = (1. - s_b) * t_car + s_b * t_bg_l;
@@ -749,39 +827,40 @@ impl OdState {
                         self.bg_s[1] += nb * bg_ff;
                         self.bg_s[2] += nb * bg_km;
                     }
-                    let m_w = metro - f_m;
-                    self.s_out[3] += car * t_car + m_w * m_time + f_m * f_time;
+                    self.s_out[3] += car * t_car + m_w * m_time + f_m * f_time + r_m * r_time;
                     self.s_out[4] += car * t_car;
-                    self.s_out[5] += m_w * m_time + f_m * f_time;
-                    self.s_out[6] += m_w * fare + f_m * f_fare;
-                    self.s_out[7] += m_w * m_km + f_m * f_km;
-                    self.s_out[8] += car * ck;
-                    self.s_out[9] += on_road / occ * ck * road_f;
+                    self.s_out[5] += m_w * m_time + f_m * f_time + r_m * r_time;
+                    self.s_out[6] += m_w * fare + f_m * f_fare + r_m * r_fare;
+                    self.s_out[7] += car * ck;
+                    self.s_out[8] += on_road / occ * ck * road_f;
                     let cw = comp[HW] / f0;
                     if cw > 0. {
                         let mb = f0 * q;
-                        let tc = ((f0 - mb) * t_car + mb * m_time) * cw;
-                        self.s_out[10] += comp[HW];
-                        self.s_out[11] += tc;
+                        let rb = f0 * r_sh;
+                        let tc = ((f0 - mb - rb) * t_car + mb * m_time + rb * r_time) * cw;
+                        self.s_out[9] += comp[HW];
+                        self.s_out[10] += tc;
                         if !pred_mode {
                             add_f32(&mut self.z_cw, ho, comp[HW]);
                             add_f32(&mut self.z_ct, ho, tc);
                         }
                     }
                     let (c0, c1, c2, c3, c4, c5) = (comp[0], comp[1], comp[2], comp[3], comp[4], comp[5]);
-                    if c0 != 0. { self.p_t[0] += c0; self.p_m[0] += c0 * q; }
-                    if c1 != 0. { self.p_t[1] += c1; self.p_m[1] += c1 * q; }
-                    if c2 != 0. { self.p_t[2] += c2; self.p_m[2] += c2 * q; }
-                    if c3 != 0. { self.p_t[3] += c3; self.p_m[3] += c3 * q; }
-                    if c4 != 0. { self.p_t[4] += c4; self.p_m[4] += c4 * q; }
-                    if c5 != 0. { self.p_t[5] += c5; self.p_m[5] += c5 * q_h + f_m; }
+                    let q_r = q + r_sh;
+                    let p5_q = if hub_t > 0. { q_h } else { q_r };
+                    if c0 != 0. { self.p_t[0] += c0; self.p_m[0] += c0 * q_r; }
+                    if c1 != 0. { self.p_t[1] += c1; self.p_m[1] += c1 * q_r; }
+                    if c2 != 0. { self.p_t[2] += c2; self.p_m[2] += c2 * q_r; }
+                    if c3 != 0. { self.p_t[3] += c3; self.p_m[3] += c3 * q_r; }
+                    if c4 != 0. { self.p_t[4] += c4; self.p_m[4] += c4 * q_r; }
+                    if c5 != 0. { self.p_t[5] += c5; self.p_m[5] += c5 * p5_q + f_m; }
                     if ind > 0. {
                         self.p_t[SH] += ind_sh;
                         self.p_t[LZ] += ind_lz;
                         self.p_m[SH] += ind_sh * p_mc;
                         self.p_m[LZ] += ind_lz * p_mc;
-                        self.s_out[12] += ind;
-                        self.s_out[13] += ind_m;
+                        self.s_out[11] += ind;
+                        self.s_out[12] += ind_m;
                     }
                     if !pred_mode {
                         add_f32(&mut self.z_trips, ho, f_tot);
@@ -795,12 +874,12 @@ impl OdState {
                         add_f32(&mut self.des_metro, key, metro);
                         if is_out {
                             if d < z {
-                                if c0 != 0. { add_f32(&mut self.z_dest, d, c0); add_f32(&mut self.z_dest_m, d, c0 * q); }
-                                if c1 != 0. { add_f32(&mut self.z_dest, z + d, c1); add_f32(&mut self.z_dest_m, z + d, c1 * q); }
-                                if c2 != 0. { add_f32(&mut self.z_dest, 2 * z + d, c2); add_f32(&mut self.z_dest_m, 2 * z + d, c2 * q); }
-                                if c3 != 0. { add_f32(&mut self.z_dest, 3 * z + d, c3); add_f32(&mut self.z_dest_m, 3 * z + d, c3 * q); }
-                                if c4 != 0. { add_f32(&mut self.z_dest, 4 * z + d, c4); add_f32(&mut self.z_dest_m, 4 * z + d, c4 * q); }
-                                if c5 != 0. { add_f32(&mut self.z_dest, 5 * z + d, c5); add_f32(&mut self.z_dest_m, 5 * z + d, c5 * q_h + f_m); }
+                                if c0 != 0. { add_f32(&mut self.z_dest, d, c0); add_f32(&mut self.z_dest_m, d, c0 * q_r); }
+                                if c1 != 0. { add_f32(&mut self.z_dest, z + d, c1); add_f32(&mut self.z_dest_m, z + d, c1 * q_r); }
+                                if c2 != 0. { add_f32(&mut self.z_dest, 2 * z + d, c2); add_f32(&mut self.z_dest_m, 2 * z + d, c2 * q_r); }
+                                if c3 != 0. { add_f32(&mut self.z_dest, 3 * z + d, c3); add_f32(&mut self.z_dest_m, 3 * z + d, c3 * q_r); }
+                                if c4 != 0. { add_f32(&mut self.z_dest, 4 * z + d, c4); add_f32(&mut self.z_dest_m, 4 * z + d, c4 * q_r); }
+                                if c5 != 0. { add_f32(&mut self.z_dest, 5 * z + d, c5); add_f32(&mut self.z_dest_m, 5 * z + d, c5 * p5_q + f_m); }
                                 if ind > 0. {
                                     add_f32(&mut self.z_dest, SH * z + d, ind_sh);
                                     add_f32(&mut self.z_dest, LZ * z + d, ind_lz);
@@ -812,12 +891,12 @@ impl OdState {
                                 let fb = fi * NPK;
                                 add_f32(&mut self.f_in, fi, f_tot);
                                 add_f32(&mut self.f_in_m, fi, metro);
-                                if c0 != 0. { add_f32(&mut self.f_p, fb, c0); add_f32(&mut self.f_pm, fb, c0 * q); }
-                                if c1 != 0. { add_f32(&mut self.f_p, fb + 1, c1); add_f32(&mut self.f_pm, fb + 1, c1 * q); }
-                                if c2 != 0. { add_f32(&mut self.f_p, fb + 2, c2); add_f32(&mut self.f_pm, fb + 2, c2 * q); }
-                                if c3 != 0. { add_f32(&mut self.f_p, fb + 3, c3); add_f32(&mut self.f_pm, fb + 3, c3 * q); }
-                                if c4 != 0. { add_f32(&mut self.f_p, fb + 4, c4); add_f32(&mut self.f_pm, fb + 4, c4 * q); }
-                                if c5 != 0. { add_f32(&mut self.f_p, fb + 5, c5); add_f32(&mut self.f_pm, fb + 5, c5 * q_h + f_m); }
+                                if c0 != 0. { add_f32(&mut self.f_p, fb, c0); add_f32(&mut self.f_pm, fb, c0 * q_r); }
+                                if c1 != 0. { add_f32(&mut self.f_p, fb + 1, c1); add_f32(&mut self.f_pm, fb + 1, c1 * q_r); }
+                                if c2 != 0. { add_f32(&mut self.f_p, fb + 2, c2); add_f32(&mut self.f_pm, fb + 2, c2 * q_r); }
+                                if c3 != 0. { add_f32(&mut self.f_p, fb + 3, c3); add_f32(&mut self.f_pm, fb + 3, c3 * q_r); }
+                                if c4 != 0. { add_f32(&mut self.f_p, fb + 4, c4); add_f32(&mut self.f_pm, fb + 4, c4 * q_r); }
+                                if c5 != 0. { add_f32(&mut self.f_p, fb + 5, c5); add_f32(&mut self.f_pm, fb + 5, c5 * p5_q + f_m); }
                                 if ind > 0. {
                                     add_f32(&mut self.f_p, fb + SH, ind_sh);
                                     add_f32(&mut self.f_p, fb + LZ, ind_lz);

@@ -73,8 +73,8 @@ function odKernelWorker(module) {
       const buf = e.memory.buffer;
       new Float64Array(buf, e.ptr(22), 6).set(input.co);
       new Float64Array(buf, e.ptr(23), 6).set(input.cr);
-      const pf = new Float64Array(buf, e.ptr(24), 32);
-      const HF = input.hubFeed;
+      const pf = new Float64Array(buf, e.ptr(24), 38);
+      const HF = input.hubFeed, FD = input.feeder;
       pf[0] = kmPerCell; pf[1] = input.cpk; pf[2] = input.park; pf[3] = input.vot;
       pf[4] = input.carAccess; pf[5] = input.walkW; pf[6] = input.occ; pf[7] = input.theta;
       pf[8] = input.fareFlat; pf[9] = input.fareKm0; pf[10] = input.fareStep; pf[11] = input.fareInc; pf[12] = input.fareCap;
@@ -84,6 +84,8 @@ function odKernelWorker(module) {
       pf[22] = input.perMin; pf[23] = input.capSh; pf[24] = input.capLz;
       pf[25] = input.habAsc || 0; pf[26] = input.habLite || 0; pf[27] = input.hubAsc || 0; pf[28] = input.bgMax || 0;
       pf[29] = HF ? HF.km : 0; pf[30] = HF ? HF.k : 0; pf[31] = HF ? HF.min : 0;
+      pf[32] = input.mAsc || 0; pf[33] = input.service == null ? 1 : input.service;
+      pf[34] = FD ? FD.km : 0; pf[35] = FD ? FD.k : 0; pf[36] = FD ? FD.min : 0; pf[37] = FD ? FD.perKm : 0;
       const pi = new Int32Array(buf, e.ptr(25), 16);
       pi[0] = input.facW ? 1 : 0;
       pi[1] = input.odOk ? 1 : 0;
@@ -91,6 +93,7 @@ function odKernelWorker(module) {
       pi[3] = input.predMode ? 1 : 0;
       pi[4] = input.habit && input.habit.length === Z ? 1 : 0;
       pi[5] = HF ? 1 : 0;
+      pi[8] = FD ? 1 : 0;
       f64Tmp[0] = HF ? HF.perKm : 0;
       pi[6] = i32Tmp[0]; pi[7] = i32Tmp[1];
       new Float64Array(buf, e.ptr(26), fareTab.length).set(fareTab);
