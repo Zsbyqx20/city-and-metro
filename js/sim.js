@@ -223,7 +223,7 @@
           if (!kernel) {
             // WASM 固定使用 32 位索引，只在启用它时扩回对应字段。
             const wide = {...G};
-            for (const k of ['nodes','arcFrom','arcTo','outArc']) if (G[k].BYTES_PER_ELEMENT === 2) wide[k] = Int32Array.from(G[k]);
+            for (const k of ['nodes','arcFrom','arcTo','outArc','csrTo']) if (G[k].BYTES_PER_ELEMENT === 2) wide[k] = Int32Array.from(G[k]);
             kernel = roadKernelWorker(module, wide);
             kernelReqId = null;
           }
