@@ -116,7 +116,7 @@ for (let i = 0; i < vx.length; i++) {
   start.push(to.length); deg.push(start[i + 1] - start[i]);
 }
 const city = { W: 2, H: 1, N: 2, V: 6, VW: 3, vx, vy, pop: [110, 100], jobs: [0, 0], cellAt: () => 0, zoneOf: c => c, walk: { deg, start, to, len } };
-const access = { city, Z: 2, zoneCells: [[0], [1]], year: 2020, heap: new U.Heap(128) };
+const access = { city, Z: 2, zoneCells: [[0], [1]], year: 2020, heap: new U.Heap(128), _accessKeys: CM.Model.prototype._accessKeys };
 const stations = [.01, .02, .03, .04, .05, .06].map(x => ({ x, y: .01 })).concat([{ x: .5, y: .5 }]);
 function incoming(bonus) {
   CM.BgNet = { links: () => ({ bonus: Float32Array.of(0, 0, 0, 0, 0, 0, bonus) }) };
