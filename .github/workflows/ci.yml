@@ -55,6 +55,13 @@ jobs:
       - name: Build distribution and run gate tests
         run: node scripts/build.mjs
 
+      - name: Run v3.4.1 feature regression tests
+        run: |
+          node scripts/test-passenger-flow.mjs
+          node scripts/test-shared-platforms.mjs
+          node scripts/test-traffic-features.mjs
+          node scripts/test-map-tasks.mjs --regression
+
       - name: Verify built distribution
         run: node scripts/verify-game.mjs --dist
 

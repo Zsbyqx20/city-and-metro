@@ -59,11 +59,18 @@ await writeFile(path.join(output, 'game-manifest.json'), JSON.stringify(manifest
 await writeFile(path.join(output, '404.html'), '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>页面不存在 · 城市与地铁</title><h1>页面不存在</h1><p><a href="/">返回游戏</a></p></html>\n');
 
 // Revalidate the HTML entry and stable asset URLs across releases.
+// Content-hashed script and stylesheet URLs (?v=...) can be cached for a year; HTML, manifests and images keep revalidation.
 await writeFile(path.join(output, '_headers'), [
   '/*',
   '  Cache-Control: public, max-age=0, must-revalidate',
   '  X-Content-Type-Options: nosniff',
   '  Referrer-Policy: strict-origin-when-cross-origin',
+  '',
+  '/js/*',
+  '  Cache-Control: public, max-age=31536000, immutable',
+  '',
+  '/css/*',
+  '  Cache-Control: public, max-age=31536000, immutable',
   '',
 ].join('\n'));
 
