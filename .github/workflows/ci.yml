@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install Rust target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+          rustc --version
+          cargo --version || true
+
+      - name: Check generated kernels match Rust sources
+        run: |
+          node scripts/build-road-kernel.mjs --check
+          node scripts/build-od-kernel.mjs --check
+          node scripts/build-metro-kernel.mjs --check
+
+      - name: Run Rust kernel tests
+        run: |
+          node scripts/build-road-kernel.mjs --test
+          node scripts/build-od-kernel.mjs --test
+          node scripts/build-metro-kernel.mjs --test
+
+      - name: Check scripts syntax
+        run: |
+          node --check scripts/perf-bench.mjs
+          node --check scripts/build.mjs
+          node --check scripts/verify-game.mjs
+
+      - name: Verify source manifest and resources
+        run: node scripts/verify-game.mjs
+
+      - name: Build distribution and run gate tests
+        run: node scripts/build.mjs
+
+      - name: Verify built distribution
+        run: node scripts/verify-game.mjs --dist
+
+      - name: Ensure generated files are committed
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            echo "Generated files changed during CI; run the build locally and commit them." >&2
+            exit 1
+          fi

@@ -140,7 +140,11 @@ export async function writeManifest(root = projectRoot) {
 
 export async function verifyGame({ dist = false } = {}) {
   const { checkRoadKernel } = await import('./build-road-kernel.mjs');
+  const { checkOdKernel } = await import('./build-od-kernel.mjs');
+  const { checkMetroKernel } = await import('./build-metro-kernel.mjs');
   await checkRoadKernel();
+  await checkOdKernel();
+  await checkMetroKernel();
   const source = await inspectGame(projectRoot), folder = dist ? path.join(projectRoot, 'dist') : projectRoot;
   const expected = dist ? deploymentEntry(await readFile(path.join(projectRoot, 'index.html'), 'utf8'), source).manifest : source;
   const recorded = JSON.parse(await readFile(path.join(folder, manifestName), 'utf8'));

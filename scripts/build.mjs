@@ -3,6 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deploymentEntry, gameEntries, isDocumentationAsset, isSystemMetadata, writeManifest, verifyGame } from './verify-game.mjs';
 import { checkRoadKernel } from './build-road-kernel.mjs';
+import { checkOdKernel } from './build-od-kernel.mjs';
+import { checkMetroKernel } from './build-metro-kernel.mjs';
 import { simulationStamp } from './sim-stamp.mjs';
 import { geoIndex } from './geo-index.mjs';
 
@@ -25,6 +27,8 @@ for (const file of ['LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']) legal[file] = (aw
 await writeFile(path.join(root, 'js/legal.js'), "'use strict';\n// 由 scripts/build.mjs 从网页版根目录许可生成。\n(function (CM) { CM.LEGAL = " + JSON.stringify(legal, null, 2) + '; })(window.CM);\n');
 await geoIndex(root, true);
 await checkRoadKernel();
+await checkOdKernel();
+await checkMetroKernel();
 await simulationStamp(true);
 // 每次发布构建都检查存储异常恢复、旧地图迁移与历代存档的读回。
 await import('./test-save-storage.mjs');
