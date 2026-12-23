@@ -646,14 +646,36 @@
   // 拷入同一套数组；算法与主线程完全相同（同一个 metroTree），结果逐位一致。工作线程不可用时照旧在主线程计算
   function skimWorkerMain() {
     let net = null, id = 0, heap = null, work = null, skimReq = 0, skimCost = null, skimTAct = null, loadReq = 0, loadCost = null;
+    let module = null, kernel = null, kernelSkimReq = 0, kernelLoadReq = 0;
+    function ensureJsWork() {
+      if (!heap) heap = new Heap(1024);
+      if (!work) work = { dist: new Float64Array(net.nNodes), dtm: new Float32Array(net.nNodes), dkm: new Float32Array(net.nNodes), tw: loadTemp(net.nNodes, net.nE) };
+    }
     onmessage = function (e) {
       const m = e.data;
-      if (m.type === 'net') { net = m.net; id = m.id; heap = new Heap(1024); work = { dist: new Float64Array(net.nNodes), dtm: new Float32Array(net.nNodes), dkm: new Float32Array(net.nNodes), tw: loadTemp(net.nNodes, net.nE) }; skimReq = 0; loadReq = 0; return; }
+      if (m.type === 'net') {
+        net = m.net; id = m.id; heap = null; work = null; skimReq = 0; loadReq = 0; kernelSkimReq = 0; kernelLoadReq = 0; kernel = null;
+        if (m.kernel !== undefined) module = m.kernel;
+        if (module) {
+          try { kernel = metroKernelWorker(module, net); }
+          catch (err) { module = kernel = null; }
+        }
+        return;
+      }
       if (!net || id !== m.id) { postMessage({ req: m.req, part: m.part, stale: true }); return; }
       const N = net.N, nn = net.nNodes, n = m.s1 - m.s0;
       if (m.type === 'load') {
         if (m.cost) { loadReq = m.req; loadCost = m.cost; }
         else if (loadReq !== m.req || !loadCost) { postMessage({ req: m.req, part: m.part, stale: true }); return; }
+        if (kernel) {
+          try {
+            if (kernelLoadReq !== m.req) { kernel.setLoadCost(loadCost); kernelLoadReq = m.req; }
+            const out = kernel.solveLoad(m.s0, m.s1, m.D, m.dq, m.order, m.nOrd, m.th, m.gap);
+            postMessage({ req: m.req, part: m.part, s0: m.s0, s1: m.s1, load: out.load, stIn: out.stIn, stOut: out.stOut, dq: m.dq, order: m.order, nOrd: m.nOrd, D: m.D, kernel: true }, [out.load.buffer, out.stIn.buffer, out.stOut.buffer, m.dq.buffer, m.order.buffer, m.nOrd.buffer, m.D.buffer]);
+            return;
+          } catch (err) { module = kernel = null; }
+        }
+        ensureJsWork();
         // 客流按快慢分摊：只用本段的路径表，结果与路径表一起交还（路径表留给同一输入的下一轮）
         const out = { load: new Float32Array(net.nE), stIn: new Float32Array(N), stOut: new Float32Array(N) };
         metroLoadBlock(N, nn, net, loadCost, m.D, m.s0, m.dq, m.order, m.nOrd, m.s0, m.s0, m.s1, out, work.tw, m.th, m.gap);
@@ -663,6 +685,15 @@
       if (m.type !== 'skim') return;
       if (m.cost) { skimReq = m.req; skimCost = m.cost; skimTAct = m.tAct; }
       else if (skimReq !== m.req || !skimCost) { postMessage({ req: m.req, part: m.part, stale: true }); return; }
+      if (kernel) {
+        try {
+          if (kernelSkimReq !== m.req) { kernel.setSkimCosts(skimCost, skimTAct); kernelSkimReq = m.req; }
+          const store = kernel.solveSkim(m.s0, m.s1, m.tpen, m.reuse);
+          postMessage({ req: m.req, part: m.part, s0: m.s0, s1: m.s1, store: store, kernel: true }, [store.gt.buffer, store.tm.buffer, store.km.buffer, store.dq.buffer, store.order.buffer, store.nOrd.buffer]);
+          return;
+        } catch (err) { module = kernel = null; }
+      }
+      ensureJsWork();
       // 上一轮的路径表还回来继续用：每轮不再重新申请上百 MB 内存
       const old = m.reuse, fit = old && old.dq && old.dq.length === n * nn, P16 = nn < 65535 && net.nE < 65535 ? Uint16Array : Int32Array;
       const store = { gt: new Float32Array(n * N), tm: new Float32Array(n * N), km: new Float32Array(n * N), dq: fit ? old.dq : new P16(n * nn), order: fit ? old.order : new P16(n * nn), nOrd: fit ? old.nOrd : new Int32Array(n) };
@@ -671,7 +702,7 @@
     };
   }
   const SkimPool = {
-    list: null, off: false, seq: 0, netSeq: 0, queue: [], keys: new WeakMap(),
+    list: null, off: false, seq: 0, netSeq: 0, queue: [], keys: new WeakMap(), stats: { skimWasm: 0, skimJs: 0, loadWasm: 0, loadJs: 0 },
     size: function () {
       const wp = workerPlan(), nav = typeof navigator !== 'undefined' ? navigator : {};
       const cores = Math.max(1, Number(nav.hardwareConcurrency) || 2), N = CM.game?.model?.net?.N ?? 0;
@@ -683,8 +714,9 @@
       let url;
       try {
         if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || !URL.createObjectURL) throw new Error('Worker 不可用');
-        const H = U.Heap, hp = H.prototype;
-        const src = '"use strict";\nconst INF=' + INF + ';\n' + H.toString() + '\nHeap.prototype.clear=' + hp.clear.toString() + ';\nHeap.prototype.push=' + hp.push.toString() + ';\nHeap.prototype.pop=' + hp.pop.toString() + ';\n' +
+        const H = U.Heap, hp = H.prototype, kernel = CM.MetroKernel;
+        const src = '"use strict";\nconst INF=' + INF + ';\n' + H.toString() + '\nHeap.prototype.clear=' + hp.clear.toString() + '\nHeap.prototype.push=' + hp.push.toString() + '\nHeap.prototype.pop=' + hp.pop.toString() + '\n' +
+          (kernel ? kernel.worker.toString() : 'function metroKernelWorker(){return null;}') + '\n' +
           metroTree.toString() + '\n' + metroLoadBlock.toString() + '\n' + loadTemp.toString() + '\n' + skimWorkerMain.toString() + '\nskimWorkerMain();\n';
         url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
         this.list = [];
@@ -754,7 +786,7 @@
         try {
           if (s.netId !== j.req.nid) {
             const n = j.req.net;
-            s.w.postMessage({ type: 'net', id: j.req.nid, net: { N: n.N, nNodes: n.nNodes, nE: n.nE, outStart: n.outStart, outEdge: n.outEdge, inStart: n.inStart, inEdge: n.inEdge, eTo: n.eTo, eKm: n.eKm, eFrom: n.eFrom, exits: n.exits } });
+            s.w.postMessage({ type: 'net', id: j.req.nid, kernel: CM.MetroKernel && CM.MetroKernel.module, net: { N: n.N, nNodes: n.nNodes, nE: n.nE, outStart: n.outStart, outEdge: n.outEdge, inStart: n.inStart, inEdge: n.inEdge, eTo: n.eTo, eKm: n.eKm, eFrom: n.eFrom, exits: n.exits } });
             s.netId = j.req.nid; s.skimReq = 0; s.loadReq = 0;
           }
           if (j.type === 'load') {
@@ -776,7 +808,11 @@
       const j = s.job; s.job = null;
       if (!j || j.req.id !== m.req) { if (j) j.req.failed = true; this.fail('地铁最短路请求不匹配'); return; }
       if (m.stale || (j.req.alive && !j.req.alive())) j.req.failed = true;
-      else { j.req.parts[m.part] = m; if (--j.req.left <= 0) j.req.done = true; }
+      else {
+        if (j.type === 'load') { if (m.kernel) this.stats.loadWasm++; else this.stats.loadJs++; }
+        else { if (m.kernel) this.stats.skimWasm++; else this.stats.skimJs++; }
+        j.req.parts[m.part] = m; if (--j.req.left <= 0) j.req.done = true;
+      }
       this.pump();
       if (j.req.done || j.req.failed) CarPool.notify();
     },
@@ -3985,7 +4021,7 @@
           jobs: jobs.length,
           N: draftNet ? draftNet.N : 0,
           R: draftNet ? draftNet.R : 0,
-          workers: { car: CarPool.list?.length || 0, od: OdPool.list?.length || 0, skim: SkimPool.list?.length || 0 },
+          workers: { car: CarPool.list?.length || 0, od: OdPool.list?.length || 0, skim: SkimPool.list?.length || 0, carWasm: CarPool.stats.wasm, carJs: CarPool.stats.js, odWasm: OdPool.stats.wasm, odJs: OdPool.stats.js, skimWasm: SkimPool.stats.skimWasm, skimJs: SkimPool.stats.skimJs, loadWasm: SkimPool.stats.loadWasm, loadJs: SkimPool.stats.loadJs },
           detail: CM.PerfLog.roundObj(pf),
         });
       }
