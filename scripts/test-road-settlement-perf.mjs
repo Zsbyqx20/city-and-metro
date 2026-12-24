@@ -107,9 +107,30 @@ for (const short of [false, true]) {
   assert.ok(expected.rowsT[starts[1]] > 0 && expected.rowsK[starts[1]] > 0);
   scope.onmessage({data:{type:'graph',G:structuredClone(G),kernel:C.RoadKernel.module}});
   scope.onmessage({data:{type:'block',req:3,gid:G.id,time:timeByArc,origins:os,tDest:dests,tStart:starts,dem:demand,share:Uint8Array.of(0,1)}});
+  assert.equal(workerResult.kernel,true,'Grouped blocks must stay on the WASM kernel');
   for (const key of Object.keys(expected)) assert.deepEqual([...workerResult[key]],[...expected[key]],key);
 }
 console.log('PASS grouped suburban routes and distances to the representative zone');
+// Independent origins and one shared-origin group in the same block keep the JS accumulation order.
+{
+  const mixOrigins = int([4, 0, 1, 2]), rows = [int([0,1,3,4,6]), int([1,2,3]), int([0,2,3,4]), int([0,1,3,4,6])];
+  const mixStarts = rowStarts(rows), mixDests = int(rows.flatMap(row => [...row]));
+  const mixDem = Float32Array.from(mixDests, (d, q) => (q % 7) * 0.375 + 0.5);
+  const share = Uint8Array.of(0, 0, 1, 0);
+  const expected = { rowsT: blank(mixDests.length), rowsK: blank(mixDests.length), aux: new Float32Array(road.nA) };
+  const mixWork = I.carWork(G), mixTimes = I.carTimes(G, timeByArc, mixWork.tP);
+  for (let i = 0; i < mixOrigins.length;) {
+    let j = i + 1; while (j < mixOrigins.length && share[j]) j++;
+    if (j === i + 1) I.carOriginRow(G, mixTimes, mixOrigins[i], mixDests, mixStarts[i], mixStarts[i + 1], mixDem, mixWork, expected.rowsT, expected.rowsK, 0, expected.aux);
+    else I.carGroupRows(G, mixTimes, mixOrigins, i, j, k => [mixStarts[k], mixStarts[k + 1], 0], mixDests, mixDem, mixWork, expected.rowsT, expected.rowsK, expected.aux);
+    i = j;
+  }
+  scope.onmessage({data:{type:'graph',G:structuredClone(G),kernel:C.RoadKernel.module}});
+  scope.onmessage({data:{type:'block',req:4,gid:G.id,time:timeByArc,origins:mixOrigins,tStart:mixStarts,tDest:mixDests,dem:mixDem,share}});
+  assert.equal(workerResult.kernel,true,'Mixed blocks must use the WASM kernel');
+  for (const key of Object.keys(expected)) assert.deepEqual([...workerResult[key]],[...expected[key]],key);
+}
+console.log('PASS mixed independent and grouped origins keep exact flow order');
 const pool = C.CarPool;
 const posts = [];
 const slots = extra => Array.from({ length: 8 }, (_, i) => ({ n: 0, fastOnly: extra && i === 7, w: { postMessage: msg => { if (msg.type === 'block') posts.push({ i, time: msg.time, block: msg.b }); } } }));

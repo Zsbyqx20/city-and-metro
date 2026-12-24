@@ -218,7 +218,7 @@
       if (!roadTime || requestId !== m.req) { postMessage({ req: m.req, b: m.b, stale: true }); return; }
       // 本块各起点需要的终点：tDest[tStart[i]..tStart[i+1])，需求 dem 与之对齐；结果也只回传这些终点（v2.7.1）
       const n = m.origins.length, tStart = m.tStart, tDest = m.tDest, nt = tDest.length;
-      if (module && !m.share?.includes(1)) {
+      if (module) {
         try {
           if (!kernel) {
             // WASM 固定使用 32 位索引，只在启用它时扩回对应字段。
@@ -228,7 +228,7 @@
             kernelReqId = null;
           }
           if (kernelReqId !== requestId) { kernel.setTime(roadTime); kernelReqId = requestId; }
-          const result = kernel.solve({ origins: m.origins, tStart: tStart, tDest: tDest, dem: m.dem });
+          const result = kernel.solve({ origins: m.origins, tStart: tStart, tDest: tDest, dem: m.dem, share: m.share });
           postMessage({ req: m.req, b: m.b, rowsT: result.rowsT, rowsK: result.rowsK, aux: result.aux, kernel: true }, [result.rowsT.buffer, result.rowsK.buffer, result.aux.buffer]);
           return;
         } catch (e) { module = kernel = null; kernelReqId = null; }

@@ -9,7 +9,13 @@ function roadKernelWorker(module, G) {
     const src = G[fixed[i]];
     new src.constructor(e.memory.buffer, e.ptr(i), src.length).set(src);
   }
-  let buf = null, vTime, vOrigins, vTStart, vTDest, vDem, vRowsT, vRowsK, vAux;
+  const hasZones = !!(G.zx && G.zy && G.zx.length === G.Z && G.zy.length === G.Z);
+  if (hasZones) {
+    new Float32Array(e.memory.buffer, e.ptr(19), G.zx.length).set(G.zx);
+    new Float32Array(e.memory.buffer, e.ptr(20), G.zy.length).set(G.zy);
+  }
+  if (!e.set_meta(G.kmC)) throw Error('Road kernel meta');
+  let buf = null, vTime, vOrigins, vTStart, vTDest, vDem, vRowsT, vRowsK, vAux, vShare;
   function refreshViews() {
     buf = e.memory.buffer;
     vTime = new Float32Array(buf, e.ptr(10), G.nA);
@@ -20,6 +26,7 @@ function roadKernelWorker(module, G) {
     vRowsT = new Float32Array(buf, e.ptr(15), ntCap);
     vRowsK = new Float32Array(buf, e.ptr(16), ntCap);
     vAux = new Float32Array(buf, e.ptr(17), G.nA);
+    vShare = new Uint8Array(buf, e.ptr(18), rowsCap);
   }
   refreshViews();
   return {
@@ -29,6 +36,7 @@ function roadKernelWorker(module, G) {
       if (!e.set_time()) throw Error('Road kernel time');
     },
     solve(m) {
+      if (m.share && m.share.includes(1) && !hasZones) throw Error('Road kernel zones');
       const n = m.origins.length, nt = m.tDest.length;
       if (n > rowsCap || nt > ntCap) {
         rowsCap = Math.max(rowsCap, n);
@@ -42,6 +50,8 @@ function roadKernelWorker(module, G) {
       vTStart.set(m.tStart);
       vTDest.set(m.tDest);
       vDem.set(m.dem);
+      vShare.fill(0, 0, rowsCap);
+      if (m.share) vShare.set(m.share);
       if (!e.solve(n, nt)) throw Error('Road kernel input');
       if (buf !== e.memory.buffer) refreshViews();
       return { rowsT: vRowsT.slice(0, nt), rowsK: vRowsK.slice(0, nt), aux: vAux.slice() };

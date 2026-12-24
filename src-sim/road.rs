@@ -41,6 +41,10 @@ struct Road {
     rows_t: Vec<f32>,
     rows_k: Vec<f32>,
     aux: Vec<f32>,
+    share: Vec<u8>,
+    zx: Vec<f32>,
+    zy: Vec<f32>,
+    km_c: f64,
 
     // Dijkstra + early-stop scratch buffers
     dist: Vec<f64>,
@@ -51,6 +55,7 @@ struct Road {
     heap_k: Vec<f64>,
     heap_v: Vec<usize>,
     mark: Vec<i32>,
+    dj_s: Vec<i32>,
     stamp: i32,
     n_head: Vec<i32>,
     l_next: Vec<i32>,
@@ -92,6 +97,10 @@ impl Road {
             rows_t: vec![f32::NAN; nt],
             rows_k: vec![f32::NAN; nt],
             aux: vec![0.; na],
+            share: vec![0; rows],
+            zx: vec![0.; z],
+            zy: vec![0.; z],
+            km_c: 1.0,
             dist: vec![INF; nn],
             dkm: vec![0.; nn],
             pred: vec![0; nn],
@@ -100,6 +109,7 @@ impl Road {
             heap_k: vec![0.; na + nc + 4],
             heap_v: vec![0; na + nc + 4],
             mark: vec![0; nn],
+            dj_s: vec![0; z],
             stamp: 0,
             n_head: vec![-1; nn],
             l_next: vec![-1; nc],
@@ -128,6 +138,7 @@ impl Road {
         if rows > self.origins.len() {
             self.origins.resize(rows, 0);
             self.t_start.resize(rows + 1, 0);
+            self.share.resize(rows, 0);
         }
         if nt > self.t_dest.len() {
             self.t_dest.resize(nt, 0);
@@ -376,6 +387,214 @@ impl Road {
         no
     }
 
+    #[inline]
+    fn next_stamp(&mut self) -> i32 {
+        if self.stamp >= 2_147_480_000 {
+            self.mark.fill(0);
+            self.dj_s.fill(0);
+            self.stamp = 0;
+        }
+        self.stamp += 1;
+        self.stamp
+    }
+
+    fn origin_component(&self, o: usize) -> i32 {
+        let s0 = get(&self.start, o) as usize;
+        let s1 = get(&self.start, o + 1) as usize;
+        if s0 == s1 {
+            return -1;
+        }
+        let component = get(&self.comp, get(&self.nodes, s0) as usize);
+        for k in (s0 + 1)..s1 {
+            if get(&self.comp, get(&self.nodes, k) as usize) != component {
+                return -1;
+            }
+        }
+        component
+    }
+
+    fn register(
+        &mut self,
+        q0: usize,
+        q1: usize,
+        skip: usize,
+        component: i32,
+        stamp: i32,
+        n_d: &mut usize,
+        n_l: &mut usize,
+    ) {
+        for q in q0..q1 {
+            let d = get(&self.t_dest, q) as usize;
+            if d == skip || get(&self.dj_s, d) == stamp {
+                continue;
+            }
+            let k0 = get(&self.start, d) as usize;
+            let k1 = get(&self.start, d + 1) as usize;
+            if k0 == k1 {
+                continue;
+            }
+            set(&mut self.dj_s, d, stamp);
+            let j = *n_d;
+            let first = *n_l;
+            let mut mt = INF;
+            for k in k0..k1 {
+                let nd = get(&self.nodes, k) as usize;
+                if component >= 0 && get(&self.comp, nd) != component {
+                    continue;
+                }
+                if get(&self.mark, nd) != stamp {
+                    set(&mut self.mark, nd, stamp);
+                    set(&mut self.n_head, nd, -1);
+                }
+                let ct = get(&self.times, k);
+                set(&mut self.l_dest, *n_l, j as i32);
+                set(&mut self.l_t, *n_l, ct);
+                set(&mut self.l_next, *n_l, get(&self.n_head, nd));
+                set(&mut self.n_head, nd, *n_l as i32);
+                *n_l += 1;
+                if ct < mt {
+                    mt = ct;
+                }
+            }
+            if *n_l == first {
+                continue;
+            }
+            set(&mut self.d_best, j, INF);
+            set(&mut self.d_left, j, (*n_l - first) as i32);
+            set(&mut self.d_min_t, j, mt);
+            set(&mut self.d_res, j, 0);
+            *n_d += 1;
+        }
+    }
+
+    fn row(&mut self, o: usize, rep: usize, q0: usize, q1: usize) {
+        let mem = o != rep;
+        let kc = self.km_c;
+        for q in q0..q1 {
+            let d = get(&self.t_dest, q) as usize;
+            if d == o {
+                continue;
+            }
+            if mem && d == rep {
+                let dx = get(&self.zx, o) as f64 - get(&self.zx, d) as f64;
+                let dy = get(&self.zy, o) as f64 - get(&self.zy, d) as f64;
+                let km = (dx * dx + dy * dy).sqrt() * kc * 1.3;
+                set(&mut self.rows_t, q, (km / 0.4 + 2.0) as f32);
+                set(&mut self.rows_k, q, km as f32);
+                continue;
+            }
+            let mut bt = INF;
+            let mut bk = 0.;
+            let mut bn: i32 = -1;
+            let k0 = get(&self.start, d) as usize;
+            let k1 = get(&self.start, d + 1) as usize;
+            for k in k0..k1 {
+                let nd = get(&self.nodes, k) as usize;
+                let v = get(&self.dist, nd) + get(&self.times, k);
+                if v < bt {
+                    bt = v;
+                    bk = get(&self.dkm, nd) as f64 + get(&self.km, k);
+                    bn = nd as i32;
+                }
+            }
+            if bn < 0 || bt >= INF {
+                continue;
+            }
+            if mem {
+                let dodx = get(&self.zx, o) as f64 - get(&self.zx, d) as f64;
+                let dody = get(&self.zy, o) as f64 - get(&self.zy, d) as f64;
+                let drdx = get(&self.zx, rep) as f64 - get(&self.zx, d) as f64;
+                let drdy = get(&self.zy, rep) as f64 - get(&self.zy, d) as f64;
+                let dd = ((dodx * dodx + dody * dody).sqrt() - (drdx * drdx + drdy * drdy).sqrt()) * kc * 1.2;
+                bt = (bt * 0.3).max(bt + dd / 0.5);
+                bk = (bk * 0.3).max(bk + dd);
+            }
+            set(&mut self.rows_t, q, bt as f32);
+            set(&mut self.rows_k, q, bk as f32);
+            let x = get(&self.dem, q) as f64;
+            if x > 0. {
+                let bnu = bn as usize;
+                let acc_v = get(&self.acc, bnu) + x;
+                set(&mut self.acc, bnu, acc_v);
+            }
+        }
+    }
+
+    fn back(&mut self, no: usize) {
+        for q in (0..no).rev() {
+            let node = get(&self.order, q);
+            let a = get(&self.acc, node);
+            if a > 0. {
+                let e = get(&self.pred, node);
+                if e >= 0 {
+                    let arc = get(&self.out_arc, e as usize) as usize;
+                    let aux_v = (get(&self.aux, arc) as f64 + a) as f32;
+                    set(&mut self.aux, arc, aux_v);
+                    let from = get(&self.arc_from, arc) as usize;
+                    let acc_v = get(&self.acc, from) + a;
+                    set(&mut self.acc, from, acc_v);
+                }
+                set(&mut self.acc, node, 0.);
+            }
+        }
+    }
+
+    fn solve_one(&mut self, i: usize) {
+        let o = get(&self.origins, i) as usize;
+        let q0 = get(&self.t_start, i) as usize;
+        let q1 = get(&self.t_start, i + 1) as usize;
+        let o0 = get(&self.start, o) as usize;
+        let o1 = get(&self.start, o + 1) as usize;
+        if o0 == o1 || q0 == q1 {
+            return;
+        }
+        let component = self.origin_component(o);
+        let stamp = self.next_stamp();
+        let mut n_d = 0usize;
+        let mut n_l = 0usize;
+        self.register(q0, q1, o, component, stamp, &mut n_d, &mut n_l);
+        if n_d == 0 {
+            return;
+        }
+        let no = self.tree(o, n_d);
+        self.row(o, o, q0, q1);
+        self.back(no);
+    }
+
+    fn solve_group(&mut self, i: usize, j: usize) {
+        let rp = get(&self.origins, i) as usize;
+        let component = self.origin_component(rp);
+        let stamp = self.next_stamp();
+        let mut n_d = 0usize;
+        let mut n_l = 0usize;
+        for k in i..j {
+            let q0 = get(&self.t_start, k) as usize;
+            let q1 = get(&self.t_start, k + 1) as usize;
+            self.register(q0, q1, rp, component, stamp, &mut n_d, &mut n_l);
+        }
+        if n_d == 0 {
+            for k in (i + 1)..j {
+                let o = get(&self.origins, k) as usize;
+                let q0 = get(&self.t_start, k) as usize;
+                let q1 = get(&self.t_start, k + 1) as usize;
+                for q in q0..q1 {
+                    if get(&self.t_dest, q) as usize == rp {
+                        self.row(o, rp, q, q + 1);
+                    }
+                }
+            }
+            return;
+        }
+        let no = self.tree(rp, n_d);
+        for k in i..j {
+            let o = get(&self.origins, k) as usize;
+            let q0 = get(&self.t_start, k) as usize;
+            let q1 = get(&self.t_start, k + 1) as usize;
+            self.row(o, rp, q0, q1);
+        }
+        self.back(no);
+    }
+
     fn solve(&mut self, n: usize, nt: usize) -> bool {
         if !self.time_ok || n > self.origins.len() || nt > self.t_dest.len() {
             return false;
@@ -403,126 +622,18 @@ impl Road {
         self.rows_k[..nt].fill(f32::NAN);
         self.aux.fill(0.);
 
-        for i in 0..n {
-            let o = get(&self.origins, i) as usize;
-            let q0 = get(&self.t_start, i) as usize;
-            let q1 = get(&self.t_start, i + 1) as usize;
-            let o0 = get(&self.start, o) as usize;
-            let o1 = get(&self.start, o + 1) as usize;
-            if o0 == o1 || q0 == q1 {
-                continue;
+        let mut i = 0usize;
+        while i < n {
+            let mut j = i + 1;
+            while j < n && get(&self.share, j) != 0 {
+                j += 1;
             }
-
-            let mut component = get(&self.comp, get(&self.nodes, o0) as usize);
-            for k in (o0 + 1)..o1 {
-                if get(&self.comp, get(&self.nodes, k) as usize) != component {
-                    component = -1;
-                    break;
-                }
+            if j == i + 1 {
+                self.solve_one(i);
+            } else {
+                self.solve_group(i, j);
             }
-
-            if self.stamp >= 2_147_480_000 {
-                self.mark.fill(0);
-                self.stamp = 0;
-            }
-            self.stamp += 1;
-            let stamp = self.stamp;
-
-            let mut n_d = 0usize;
-            let mut n_l = 0usize;
-            for q in q0..q1 {
-                let d = get(&self.t_dest, q) as usize;
-                if d == o {
-                    continue;
-                }
-                let k0 = get(&self.start, d) as usize;
-                let k1 = get(&self.start, d + 1) as usize;
-                if k0 == k1 {
-                    continue;
-                }
-                let j = n_d;
-                let first = n_l;
-                let mut mt = INF;
-                for k in k0..k1 {
-                    let nd = get(&self.nodes, k) as usize;
-                    if component >= 0 && get(&self.comp, nd) != component {
-                        continue;
-                    }
-                    if get(&self.mark, nd) != stamp {
-                        set(&mut self.mark, nd, stamp);
-                        set(&mut self.n_head, nd, -1);
-                    }
-                    let ct = get(&self.times, k);
-                    set(&mut self.l_dest, n_l, j as i32);
-                    set(&mut self.l_t, n_l, ct);
-                    set(&mut self.l_next, n_l, get(&self.n_head, nd));
-                    set(&mut self.n_head, nd, n_l as i32);
-                    n_l += 1;
-                    if ct < mt {
-                        mt = ct;
-                    }
-                }
-                if n_l == first {
-                    continue;
-                }
-                set(&mut self.d_best, j, INF);
-                set(&mut self.d_left, j, (n_l - first) as i32);
-                set(&mut self.d_min_t, j, mt);
-                set(&mut self.d_res, j, 0);
-                n_d += 1;
-            }
-            if n_d == 0 {
-                continue;
-            }
-
-            let no = self.tree(o, n_d);
-            for q in q0..q1 {
-                let d = get(&self.t_dest, q) as usize;
-                if d == o {
-                    continue;
-                }
-                let mut bt = INF;
-                let mut bk = 0.;
-                let mut bn: i32 = -1;
-                let k0 = get(&self.start, d) as usize;
-                let k1 = get(&self.start, d + 1) as usize;
-                for k in k0..k1 {
-                    let nd = get(&self.nodes, k) as usize;
-                    let v = get(&self.dist, nd) + get(&self.times, k);
-                    if v < bt {
-                        bt = v;
-                        bk = get(&self.dkm, nd) as f64 + get(&self.km, k);
-                        bn = nd as i32;
-                    }
-                }
-                if bn < 0 || bt >= INF {
-                    continue;
-                }
-                set(&mut self.rows_t, q, bt as f32);
-                set(&mut self.rows_k, q, bk as f32);
-                let x = get(&self.dem, q) as f64;
-                if x > 0. {
-                    let bnu = bn as usize;
-                    let acc_v = get(&self.acc, bnu) + x;
-                    set(&mut self.acc, bnu, acc_v);
-                }
-            }
-            for q in (0..no).rev() {
-                let node = get(&self.order, q);
-                let a = get(&self.acc, node);
-                if a > 0. {
-                    let e = get(&self.pred, node);
-                    if e >= 0 {
-                        let arc = get(&self.out_arc, e as usize) as usize;
-                        let aux_v = (get(&self.aux, arc) as f64 + a) as f32;
-                        set(&mut self.aux, arc, aux_v);
-                        let from = get(&self.arc_from, arc) as usize;
-                        let acc_v = get(&self.acc, from) + a;
-                        set(&mut self.acc, from, acc_v);
-                    }
-                    set(&mut self.acc, node, 0.);
-                }
-            }
+            i = j;
         }
         true
     }
@@ -534,7 +645,7 @@ thread_local! {
 
 #[no_mangle]
 pub extern "C" fn init(nn: usize, na: usize, z: usize, nc: usize, rows: usize, nt: usize) -> i32 {
-    let bytes = (nn as u64) * 76 + (na as u64) * 52 + (nc as u64) * 60 + (z as u64) * 24 + (rows as u64) * 8 + (nt as u64) * 16;
+    let bytes = (nn as u64) * 76 + (na as u64) * 52 + (nc as u64) * 60 + (z as u64) * 32 + (rows as u64) * 9 + (nt as u64) * 16;
     if nn == 0 || z == 0 || rows > z || bytes > 160 * 1024 * 1024 {
         return 0;
     }
@@ -550,6 +661,15 @@ pub extern "C" fn resize_block(rows: usize, nt: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn set_time() -> i32 {
     ROAD.with_borrow_mut(|r| r.as_mut().is_some_and(|r| r.set_time()) as i32)
+}
+
+#[no_mangle]
+pub extern "C" fn set_meta(km_c: f64) -> i32 {
+    ROAD.with_borrow_mut(|r| {
+        let Some(r) = r.as_mut() else { return 0; };
+        r.km_c = km_c;
+        1
+    })
 }
 
 #[no_mangle]
@@ -575,6 +695,9 @@ pub extern "C" fn ptr(field: u32) -> usize {
             15 => r.rows_t.as_mut_ptr() as usize,
             16 => r.rows_k.as_mut_ptr() as usize,
             17 => r.aux.as_mut_ptr() as usize,
+            18 => r.share.as_mut_ptr() as usize,
+            19 => r.zx.as_mut_ptr() as usize,
+            20 => r.zy.as_mut_ptr() as usize,
             _ => 0,
         }
     })
