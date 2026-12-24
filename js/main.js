@@ -12,6 +12,26 @@
   CM.Follow.init(ui);
   CM.agents = new CM.Agents();
   CM.game = null;
+  // 三维引擎与模型在进入地图时再加载，主菜单不必解析体积较大的 three.js 和地标模型。
+  let ready3D = null;
+  CM.ensure3D = function () {
+    if (window.THREE && CM.View3D) return Promise.resolve();
+    if (ready3D) return ready3D;
+    const urls = (window.CM_LAZY3D || []).slice();
+    ready3D = new Promise(function (resolve, reject) {
+      let i = 0;
+      const next = function () {
+        if (i >= urls.length) { resolve(); return; }
+        const script = document.createElement('script');
+        script.async = false; script.src = urls[i++];
+        script.onload = next;
+        script.onerror = function () { script.remove(); ready3D = null; reject(new Error('三维资源加载失败')); };
+        document.head.appendChild(script);
+      };
+      next();
+    });
+    return ready3D;
+  };
 
   // 平滑切换（v2.1）：把当前画面复制到覆盖层上，新画面在快照下面以放宽的预算一次画清（最多约 1.2 秒，
   // 不再露出模糊的低分辨率块）；就绪后快照淡出，reveal（如界面换色）在同一帧开始，两者用同样的时长与缓动。
@@ -204,6 +224,12 @@
   }
   function runLoad(mapId, message, makeGen, isNew, what) {
     if (loading) return;   // 包括尚未开始的延时任务，防止快速重复点击启动两次载入
+    if (!(window.THREE && CM.View3D)) {
+      mapId = CM.MAPS[mapId] ? mapId : 'gz';
+      ui.showLoading(message, isNew ? (message.includes('推演') ? 'pre' : 'new') : 'load', mapId);
+      CM.ensure3D().then(function () { runLoad(mapId, message, makeGen, isNew, what); }, function (error) { fail(error, what); });
+      return;
+    }
     if (!R.use3D() && CM.Settings.get('mapView') !== '2d') { R.suspendScene(null, () => runLoad(mapId, message, makeGen, isNew, what)); return; }
     mapId = CM.MAPS[mapId] ? mapId : 'gz';
     const prev = CM.game;

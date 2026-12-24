@@ -149,21 +149,21 @@
   <script src="js/native-buildings.js"></script>
   <script src="js/native-estates.js"></script>
   <script src="js/native-sites.js"></script>
-  <script src="js/vendor/three/three.min.js"></script>
-  <script src="js/models3d.js"></script>
-  <script src="js/models3d-landmarks.js"></script>
+  <script src="js/vendor/three/three.min.js" type="application/city-metro-lazy3d" data-lazy3d="1"></script>
+  <script src="js/models3d.js" type="application/city-metro-lazy3d" data-lazy3d="1"></script>
+  <script src="js/models3d-landmarks.js" type="application/city-metro-lazy3d" data-lazy3d="1"></script>
   <script src="js/rail-view.js"></script>
-  <script src="js/actors3d.js"></script>
-  <script src="js/artifact3d.js"></script>
+  <script src="js/actors3d.js" type="application/city-metro-lazy3d" data-lazy3d="1"></script>
+  <script src="js/artifact3d.js" type="application/city-metro-lazy3d" data-lazy3d="1"></script>
   <script src="js/render-core.js"></script>
   <script src="js/site-walks.js"></script>
   <script src="js/sites.js"></script>
   <script src="js/game-gpu.js"></script>
-<script src="js/view3d.js"></script>
-  <script src="js/festivals.js"></script>
-  <script src="js/flights3d.js"></script>
-  <script src="js/metro3d.js"></script>
-  <script src="js/groundgl.js"></script>
+<script src="js/view3d.js" type="application/city-metro-lazy3d" data-lazy3d="1"></script>
+  <script src="js/festivals.js" type="application/city-metro-lazy3d" data-lazy3d="1"></script>
+  <script src="js/flights3d.js" type="application/city-metro-lazy3d" data-lazy3d="1"></script>
+  <script src="js/metro3d.js" type="application/city-metro-lazy3d" data-lazy3d="1"></script>
+  <script src="js/groundgl.js" type="application/city-metro-lazy3d" data-lazy3d="1"></script>
   <script src="js/buildings.js"></script>
   <script src="js/render.js"></script>
   <script src="js/scenery.js"></script>
@@ -214,9 +214,11 @@
     const allScripts = [...source.querySelectorAll('script[src]')];
     // 语言包、繁简转换与拼音只在对应语言下启动加载；其余情况下按需加载。
     window.CM_LAZY = {};
+    window.CM_LAZY3D = [];
     for (const node of allScripts) {
       const key = node.dataset.lazy;
       if (key) (window.CM_LAZY[key] || (window.CM_LAZY[key] = [])).push(node.getAttribute('src'));
+      if (node.hasAttribute('data-lazy3d')) window.CM_LAZY3D.push(node.getAttribute('src'));
     }
     const lazyFor = lang === 'zh-TW' ? ['tw'] : lang === 'en' ? ['en'] : [];
     const files = allScripts.filter(node => !node.hasAttribute('type') || lazyFor.includes(node.dataset.lazy || ''));
