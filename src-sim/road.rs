@@ -52,6 +52,7 @@ struct Road {
     pred: Vec<i32>,
     order: Vec<usize>,
     acc: Vec<f64>,
+    // Sized to na+nc+16: every arc and origin connector can push at most once.
     heap_k: Vec<f64>,
     heap_v: Vec<usize>,
     mark: Vec<i32>,
@@ -65,9 +66,6 @@ struct Road {
     d_left: Vec<i32>,
     d_min_t: Vec<f64>,
     d_res: Vec<u8>,
-    th_k: Vec<f64>,
-    th_v: Vec<usize>,
-    th_b: Vec<f64>,
 
     z: usize,
     validated: bool,
@@ -75,7 +73,6 @@ struct Road {
 
 impl Road {
     fn new(nn: usize, na: usize, z: usize, nc: usize, rows: usize, nt: usize) -> Self {
-        let th_cap = nc + nn + 4;
         Self {
             out_start: vec![0; nn + 1],
             out_arc: vec![0; na],
@@ -106,8 +103,8 @@ impl Road {
             pred: vec![0; nn],
             order: vec![0; nn],
             acc: vec![0.; nn],
-            heap_k: vec![0.; na + nc + 4],
-            heap_v: vec![0; na + nc + 4],
+            heap_k: vec![0.; na + nc + 16],
+            heap_v: vec![0; na + nc + 16],
             mark: vec![0; nn],
             dj_s: vec![0; z],
             stamp: 0,
@@ -119,9 +116,6 @@ impl Road {
             d_left: vec![0; z],
             d_min_t: vec![INF; z],
             d_res: vec![0; z],
-            th_k: vec![0.; th_cap],
-            th_v: vec![0; th_cap],
-            th_b: vec![0.; th_cap],
             z,
             validated: false,
         }
@@ -183,98 +177,15 @@ impl Road {
         true
     }
 
-    #[inline(always)]
-    fn push(&mut self, count: &mut usize, key: f64, val: usize) {
-        let mut i = *count;
-        *count += 1;
-        if i >= self.heap_k.len() {
-            let next = (i + 1).max(self.heap_k.len() * 2);
-            self.heap_k.resize(next, 0.);
-            self.heap_v.resize(next, 0);
-        }
-        while i > 0 {
-            let p = (i - 1) >> 1;
-            let k = get(&self.heap_k, p);
-            if k <= key {
-                break;
-            }
-            let v = get(&self.heap_v, p);
-            set(&mut self.heap_k, i, k);
-            set(&mut self.heap_v, i, v);
-            i = p;
-        }
-        set(&mut self.heap_k, i, key);
-        set(&mut self.heap_v, i, val);
-    }
-
-    #[inline(always)]
-    fn th_push(&mut self, th_n: &mut usize, key: f64, j: usize, b: f64) {
-        let mut i = *th_n;
-        *th_n += 1;
-        if i >= self.th_k.len() {
-            let next = (i + 1).max(self.th_k.len() * 2);
-            self.th_k.resize(next, 0.);
-            self.th_v.resize(next, 0);
-            self.th_b.resize(next, 0.);
-        }
-        while i > 0 {
-            let p = (i - 1) >> 1;
-            let k = get(&self.th_k, p);
-            if k <= key {
-                break;
-            }
-            let v = get(&self.th_v, p);
-            let pb = get(&self.th_b, p);
-            set(&mut self.th_k, i, k);
-            set(&mut self.th_v, i, v);
-            set(&mut self.th_b, i, pb);
-            i = p;
-        }
-        set(&mut self.th_k, i, key);
-        set(&mut self.th_v, i, j);
-        set(&mut self.th_b, i, b);
-    }
-
-    #[inline(always)]
-    fn th_pop(&mut self, th_n: &mut usize) {
-        *th_n -= 1;
-        let n = *th_n;
-        if n == 0 {
-            return;
-        }
-        let key = get(&self.th_k, n);
-        let val = get(&self.th_v, n);
-        let b = get(&self.th_b, n);
-        let mut i = 0;
-        loop {
-            let l = i * 2 + 1;
-            if l >= n {
-                break;
-            }
-            let r = l + 1;
-            let c = if r < n && get(&self.th_k, r) < get(&self.th_k, l) { r } else { l };
-            let ck = get(&self.th_k, c);
-            if ck >= key {
-                break;
-            }
-            let cv = get(&self.th_v, c);
-            let cb = get(&self.th_b, c);
-            set(&mut self.th_k, i, ck);
-            set(&mut self.th_v, i, cv);
-            set(&mut self.th_b, i, cb);
-            i = c;
-        }
-        set(&mut self.th_k, i, key);
-        set(&mut self.th_v, i, val);
-        set(&mut self.th_b, i, b);
-    }
-
     fn tree(&mut self, origin: usize, n_dest: usize) -> usize {
         self.dist.fill(INF);
         let mut count = 0usize;
         let mut open = n_dest as i32;
-        let mut th_n = 0usize;
+        let mut unreached = n_dest;
+        let mut next_check = 0.0f64;
         let stamp = self.stamp;
+        let hk = self.heap_k.as_mut_ptr();
+        let hv = self.heap_v.as_mut_ptr();
 
         let s0 = get(&self.start, origin) as usize;
         let s1 = get(&self.start, origin + 1) as usize;
@@ -285,41 +196,41 @@ impl Road {
                 set(&mut self.dist, v, t);
                 set(&mut self.dkm, v, get(&self.km, k) as f32);
                 set(&mut self.pred, v, -1);
-                self.push(&mut count, t, v);
+                let mut i = count; count += 1;
+                while i > 0 {
+                    let p = (i - 1) >> 1;
+                    let kk = unsafe { *hk.add(p) };
+                    if kk <= t { break; }
+                    let vv = unsafe { *hv.add(p) };
+                    unsafe { *hk.add(i) = kk; *hv.add(i) = vv; }
+                    i = p;
+                }
+                unsafe { *hk.add(i) = t; *hv.add(i) = v; }
             }
         }
 
         let mut no = 0usize;
         while count > 0 {
-            let u = get(&self.heap_v, 0);
-            let du = get(&self.heap_k, 0);
+            let u = unsafe { *hv };
+            let du = unsafe { *hk };
             count -= 1;
             if count > 0 {
-                let key = get(&self.heap_k, count);
-                let val = get(&self.heap_v, count);
+                let key = unsafe { *hk.add(count) };
+                let val = unsafe { *hv.add(count) };
                 let mut i = 0;
                 loop {
                     let left = i * 2 + 1;
-                    if left >= count {
-                        break;
-                    }
+                    if left >= count { break; }
                     let right = left + 1;
-                    let child = if right < count && get(&self.heap_k, right) < get(&self.heap_k, left) {
-                        right
-                    } else {
-                        left
-                    };
-                    let ck = get(&self.heap_k, child);
-                    if ck >= key {
-                        break;
-                    }
-                    let cv = get(&self.heap_v, child);
-                    set(&mut self.heap_k, i, ck);
-                    set(&mut self.heap_v, i, cv);
+                    let lk = unsafe { *hk.add(left) };
+                    let child = if right < count && unsafe { *hk.add(right) } < lk { right } else { left };
+                    let ck = if child == left { lk } else { unsafe { *hk.add(child) } };
+                    if ck >= key { break; }
+                    let cv = unsafe { *hv.add(child) };
+                    unsafe { *hk.add(i) = ck; *hv.add(i) = cv; }
                     i = child;
                 }
-                set(&mut self.heap_k, i, key);
-                set(&mut self.heap_v, i, val);
+                unsafe { *hk.add(i) = key; *hv.add(i) = val; }
             }
             if du > get(&self.dist, u) {
                 continue;
@@ -335,9 +246,8 @@ impl Road {
                     if get(&self.d_res, j) == 0 {
                         let c = du + get(&self.l_t, li);
                         if c < get(&self.d_best, j) {
+                            if get(&self.d_best, j) == INF { unreached -= 1; }
                             set(&mut self.d_best, j, c);
-                            let key = c - get(&self.d_min_t, j);
-                            self.th_push(&mut th_n, key, j, c);
                         }
                         let rem = get(&self.d_left, j) - 1;
                         set(&mut self.d_left, j, rem);
@@ -350,20 +260,14 @@ impl Road {
                 }
             }
 
-            while th_n > 0 && get(&self.th_k, 0) < du {
-                let j = get(&self.th_v, 0);
-                let b = get(&self.th_b, 0);
-                self.th_pop(&mut th_n);
-                if get(&self.d_res, j) != 0 || b != get(&self.d_best, j) {
-                    continue;
+            // Same 5-unit lower-bound recheck as JS carTree: preserves equal-distance heap order while cutting work.
+            if unreached == 0 && du >= next_check {
+                let mut j = 0usize;
+                while j < n_dest && (get(&self.d_res, j) != 0 || du + get(&self.d_min_t, j) > get(&self.d_best, j)) {
+                    j += 1;
                 }
-                if du + get(&self.d_min_t, j) > get(&self.d_best, j) {
-                    set(&mut self.d_res, j, 1);
-                    open -= 1;
-                } else {
-                    self.th_push(&mut th_n, du, j, b);
-                    break;
-                }
+                if j == n_dest { break; }
+                next_check = du + 5.0;
             }
 
             if open <= 0 {
@@ -380,7 +284,16 @@ impl Road {
                     set(&mut self.dist, v, nd);
                     set(&mut self.dkm, v, km);
                     set(&mut self.pred, v, k as i32);
-                    self.push(&mut count, nd, v);
+                    let mut i = count; count += 1;
+                    while i > 0 {
+                        let p = (i - 1) >> 1;
+                        let kk = unsafe { *hk.add(p) };
+                        if kk <= nd { break; }
+                        let vv = unsafe { *hv.add(p) };
+                        unsafe { *hk.add(i) = kk; *hv.add(i) = vv; }
+                        i = p;
+                    }
+                    unsafe { *hk.add(i) = nd; *hv.add(i) = v; }
                 }
             }
         }
