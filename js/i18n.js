@@ -2,12 +2,45 @@
 // Display-only localization: model strings, save files, IDs and editable values remain canonical.
 (function(CM){
   const allowed=['zh-CN','zh-TW','en'],hasHan=s=>/\p{Script=Han}/u.test(s),cache=new Map(),sources=new WeakMap(),attrs=new WeakMap(),listeners=new Set();
-  let language='zh-CN',traditional=null,namesReady=false,trie=null,templates=null;
+  let language='zh-CN',traditional=null,namesReady=false,trie=null,templates=null,applyToken=0;
+  const lazyLoading={};
   try{const s=JSON.parse(localStorage.getItem('cm1.settings')||'null');if(s&&allowed.includes(s.language))language=s.language;}catch(e){/* settings unavailable */}
-  const en=CM.I18N_EN||Object.create(null),names=new Map(),nameLengths=new Map(),missing=new Set();
+  let en=CM.I18N_EN||Object.create(null),enMaps=CM.I18N_EN_MAP||Object.create(null);
+  const names=new Map(),nameLengths=new Map(),missing=new Set();
   // Per-map names (v2.9): the shared catalogue holds other cities' translated names (清塘 is New York's Fresh Pond,
   // 南岸 London's South Bank), so on a map with its own list the current map's spelling wins, whole or inside a sentence.
-  const enMaps=CM.I18N_EN_MAP||Object.create(null),mapTries=new Map();
+  const mapTries=new Map();
+  function lazyFiles(key){
+    const map=typeof window!=='undefined'&&window.CM_LAZY;
+    if(map&&map[key])return map[key].slice();
+    return key==='tw'?['js/vendor/opencc/cn2t.js']:key==='en'?['js/vendor/pinyin/pinyin-pro.js','js/locales/en.js']:[];
+  }
+  function lazyNeeded(next){
+    const need=[];
+    if(next==='en'&&(!CM.I18N_EN||!window.pinyinPro))need.push('en');
+    if(next==='zh-TW'&&!window.OpenCC)need.push('tw');
+    return need;
+  }
+  function loadLazy(key){
+    if(lazyLoading[key])return lazyLoading[key];
+    const files=lazyFiles(key);
+    lazyLoading[key]=new Promise(function(resolve,reject){
+      let i=0;
+      const next=function(){
+        if(i>=files.length){
+          if(key==='en'){en=CM.I18N_EN||en;enMaps=CM.I18N_EN_MAP||enMaps;trie=null;templates=null;names.clear();nameLengths.clear();missing.clear();cache.clear();}
+          resolve();return;
+        }
+        const script=document.createElement('script');
+        script.async=false;script.src=files[i++];
+        script.onload=next;
+        script.onerror=function(){delete lazyLoading[key];script.remove();reject(new Error('语言资源加载失败：'+key));};
+        document.head.appendChild(script);
+      };
+      next();
+    });
+    return lazyLoading[key];
+  }
   function mapNames(){const id=CM.mapId;return language==='en'&&id&&enMaps[id]||null;}
   function mapTrie(){const id=CM.mapId;let t=mapTries.get(id);if(!t){t=new Map();for(const [source,target]of Object.entries(enMaps[id])){addToTrie(t,source,target);}mapTries.set(id,t);}return t;}
   const twControls=new Map([
@@ -105,7 +138,7 @@
     const source=sanitize(value.replace(/(?:[A-Za-z]:[\\/]|\\\\)[^\r\n<>"|]*|https?:\/\/[^\s<>"）)]+/g,p=>{const token='\uE000'+protectedParts.length+'\uE001';protectedParts.push(p);return token;}));
     const restore=s=>s.replace(/\uE000(\d+)\uE001/g,(_,i)=>protectedParts[+i]);
     if(language==='zh-CN'||!hasHan(source))return restore(source);
-    if(language==='zh-TW'){if(!traditional)traditional=window.OpenCC.Converter({from:'cn',to:'tw'});result=twControls.get(source)||traditional(traditional(source)).replace(/([多這那幾某每各一二兩三四五六七八九十百千萬\d]\s*)箇/g,'$1個');}else result=english(source);
+    if(language==='zh-TW'){if(!window.OpenCC)return restore(source);if(!traditional)traditional=window.OpenCC.Converter({from:'cn',to:'tw'});result=twControls.get(source)||traditional(traditional(source)).replace(/([多這那幾某每各一二兩三四五六七八九十百千萬\d]\s*)箇/g,'$1個');}else result=english(source);
     if(twNames) for(const [pattern,name] of twNames) result=result.replace(pattern,name);
     result=restore(result);
     if(cache.size>12000)cache.delete(cache.keys().next().value);cache.set(key,result);return result;
@@ -134,10 +167,18 @@
     }
     if(CM.Stats&&CM.Stats.isOpen())CM.Stats.redraw();if(CM.NetMap)CM.NetMap.refresh(true);
   }
+  function translate(){
+    document.documentElement.lang=language;document.documentElement.dataset.language=language;
+    localize(document.body);document.title=text('城市与地铁');invalidate();for(const f of listeners)f(language);
+  }
   function apply(next){
     if(!allowed.includes(next))next='zh-CN';language=next;cache.clear();
-    if(typeof document==='undefined')return;document.documentElement.lang=language;document.documentElement.dataset.language=language;
-    localize(document.body);document.title=text('城市与地铁');invalidate();for(const f of listeners)f(language);
+    if(typeof document==='undefined')return Promise.resolve();
+    const token=++applyToken,need=lazyNeeded(language);
+    if(!need.length){translate();return Promise.resolve();}
+    return Promise.all(need.map(loadLazy)).then(function(){
+      if(token===applyToken&&language===next)translate();
+    }).catch(function(error){if(token===applyToken)console.warn(error);});
   }
   CM.I18n={text,get:()=>language,apply,localize,name:nameEnglish,search:s=>(String(s)+' '+text(String(s))).toLowerCase(),on(fn){listeners.add(fn);return()=>listeners.delete(fn);},missing:()=>[...missing]};
   if(typeof document==='undefined')return;

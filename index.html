@@ -64,9 +64,9 @@
   <link rel="stylesheet" href="css/style.css">
   <script src="js/util.js"></script>
   <script src="js/perf-log.js"></script>
-  <script src="js/vendor/opencc/cn2t.js"></script>
-  <script src="js/vendor/pinyin/pinyin-pro.js"></script>
-  <script src="js/locales/en.js"></script>
+  <script src="js/vendor/opencc/cn2t.js" type="application/city-metro-lazy" data-lazy="tw"></script>
+  <script src="js/vendor/pinyin/pinyin-pro.js" type="application/city-metro-lazy" data-lazy="en"></script>
+  <script src="js/locales/en.js" type="application/city-metro-lazy" data-lazy="en"></script>
   <script src="js/i18n.js"></script>
   <script src="js/config.js"></script>
   <script src="js/accessibility.js"></script>
@@ -209,9 +209,17 @@
     const boot = document.getElementById('boot'), track = boot.querySelector('.boot-line');
     const label = boot.querySelector('[role=status]'), percent = boot.querySelector('output'), retry = boot.querySelector('button');
     const source = document.getElementById('startup').content;
-    const files = [...source.querySelectorAll('script[src]:not([type])')];
     let lang;
     try { lang = JSON.parse(localStorage.getItem('cm1.settings') || '{}').language; } catch (_) {}
+    const allScripts = [...source.querySelectorAll('script[src]')];
+    // 语言包、繁简转换与拼音只在对应语言下启动加载；其余情况下按需加载。
+    window.CM_LAZY = {};
+    for (const node of allScripts) {
+      const key = node.dataset.lazy;
+      if (key) (window.CM_LAZY[key] || (window.CM_LAZY[key] = [])).push(node.getAttribute('src'));
+    }
+    const lazyFor = lang === 'zh-TW' ? ['tw'] : lang === 'en' ? ['en'] : [];
+    const files = allScripts.filter(node => !node.hasAttribute('type') || lazyFor.includes(node.dataset.lazy || ''));
     const en = lang === 'en', tw = lang === 'zh-TW';
     const msg = (cn, trad, english) => en ? english : tw ? trad : cn;
     if (tw) boot.querySelector('h1').textContent = '城市與地鐵';
