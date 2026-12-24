@@ -47,6 +47,13 @@
     }
   `;
 
+  // Safari 的 WebGPU 合成每帧通过 copyExternalImageToTexture 同步刷新 WebGL 画布，实测主线程几乎被占满；
+  // 自动模式下直接使用 WebGL 2 渲染，避免进入这条慢路径。
+  const SAFARI = (function () {
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+    return /Safari/.test(ua) && !/Chrome|Chromium|CriOS|Edg|FxiOS|Firefox|OPR|Android/.test(ua);
+  })();
+  CM.webgpuDisabled = SAFARI;
   class GameGPU {
     constructor(V) {
       this.V = V;
@@ -57,7 +64,7 @@
       this.init().catch(e => this.fail(e));
     }
     async init() {
-      if (!navigator.gpu || !window.isSecureContext) return;
+      if (CM.webgpuDisabled || !navigator.gpu || !window.isSecureContext) return;
       const adapter = await navigator.gpu.requestAdapter({ powerPreference:'high-performance' });
       if (this.closed || !adapter || adapter.info?.isFallbackAdapter) return;
       const d = await adapter.requestDevice();

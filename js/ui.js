@@ -1824,7 +1824,7 @@
     if (id === 'commute') id = 'flow';
     const changed = id !== this.layer;
     if (changed) snd('soft');
-    this.layer = id; this.R.layer = id; this.R.heatKey = ''; this.renderDock();
+    this.layer = id; this.R.layer = id; this.R.heatKey = ''; this.R.wake(2); this.renderDock();
     if (changed && this.topIs(['metric']) && !this.right.classList.contains('closed')) this.rerenderPage();
   };
   UI.prototype.layerPanelOpen = function () { return !!this.layerPanel && !this.layerPanel.classList.contains('hidden'); };

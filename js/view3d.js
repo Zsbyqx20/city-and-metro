@@ -267,7 +267,7 @@
     if (this.evfx) { try { this.evfx.update(R, info); } catch (e) { console.error('事件画面出错：', e); this.evfx.dispose(); this.evfx = null; } }
     if (this.flights === undefined && CM.Flights3D) { try { this.flights = new CM.Flights3D(this); } catch (e) { console.error('机场航班初始化失败：', e); this.flights = null; } }   // 机场航班（v3.4，只是画面）
     if (this.flights) { try { this.flights.update(R, info); } catch (e) { console.error('机场航班出错：', e); this.flights.dispose(); this.flights = null; } }
-    const wantGPU = CM.Settings.get('renderer') !== 'webgl';
+    const wantGPU = CM.Settings.get('renderer') !== 'webgl' && !CM.webgpuDisabled;
     if (!wantGPU && this.gpu) { this.gpu.dispose(); this.gpu = null; }
     if (wantGPU && !this.gpu && CM.GameGPU) this.gpu = new CM.GameGPU(this);
     const gpu = this.gpu?.ready ? this.gpu : null;
